@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Virtual environments
+venv/
+.venv/
+venv-*/
+env/
+
+# PyInstaller output
+build/
+dist/
+*.spec.bak
+
+# Local runtime state
+config.json
+diagnose.json
+*.part
+
+# Bundled binaries are never committed (GPL ffmpeg stays outside the repo)
+ffmpeg.exe
+ffprobe.exe
+ffmpeg/
+
+# Local preview renders (the published screenshot lives in docs/)
+/ui_preview*.png
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
