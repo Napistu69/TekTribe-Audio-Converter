@@ -212,8 +212,13 @@ class App:
         self._paint_update_label()
 
     def _build(self, parent):
-        # Header
-        head = tk.Frame(parent, bg=T.VOID)
+        # Four bands, placed by _layout_shell: header, scrolling body, pinned CONVERT/actions, links.
+        # The action band has a reserved minimum height and is never given up to the body or clamp.
+        self._chrome = parent
+        self._shell_key = None
+
+        self._head_bar = tk.Frame(parent, bg=T.VOID)
+        head = tk.Frame(self._head_bar, bg=T.VOID)
         head.pack(fill="x", padx=px(22), pady=(px(12), px(8)))
         mark = tk.Canvas(head, width=px(40), height=px(40), bg=T.VOID, highlightthickness=0)
         draw_mark(mark, px(40))
@@ -234,14 +239,14 @@ class App:
         self.locate_btn.pack(side="right", padx=(px(10), 0))
         self.pill = StatusPill(right, self.f_small)
         self.pill.pack(side="right")
-        tk.Frame(parent, bg=T.VOID_LINE, height=hair()).pack(fill="x", padx=px(22))
+        tk.Frame(self._head_bar, bg=T.VOID_LINE, height=hair()).pack(fill="x", padx=px(22))
 
-        self._build_footer_links(parent)
         self._build_actions(parent)
-        # Body sits in a scroll area so the header and CONVERT footer stay on screen when the
-        # window is clamped to the work area (4K at a large font or scale).
+        self._build_footer_links(parent)
+        # Body is the only band that shrinks; header and CONVERT stay outside it.
         scroll = ScrollArea(parent, bg=T.VOID)
-        scroll.pack(fill="both", expand=True, padx=px(22), pady=(px(12), px(2)))
+        self._body_bar = scroll
+        parent.bind("<Configure>", self._on_shell_configure, add="+")
         body = scroll.body
         body.columnconfigure(0, weight=3, uniform="c")
         body.columnconfigure(1, weight=2, uniform="c")
@@ -256,6 +261,21 @@ class App:
         self._build_album(rightc)
         self._build_formats(rightc)
         self._build_output(rightc)
+        self._layout_actions()
+        self._layout_shell()
+
+    def chrome_minimums(self) -> tuple[int, int]:
+        """Floor for clamp: wide enough and tall enough that CONVERT stays mapped."""
+        min_w, min_h = px(200), px(80)
+        try:
+            min_w = max(min_w, self.convert_btn.winfo_reqwidth() + px(48))
+        except Exception:
+            pass
+        try:
+            min_h = max(min_h, self._actions_reserved_height())
+        except Exception:
+            pass
+        return min_w, min_h
 
     def _place_window(self, first=False, old_factor=None):
         root = self.root
@@ -271,14 +291,16 @@ class App:
         except tk.TclError:
             pass
         if first:
-            w, h = max(min(px(1280), max_w), min(self.shell.winfo_reqwidth(), max_w)), \
-                   max(min(px(780), max_h), min(self.shell.winfo_reqheight(), max_h))
+            nat_w, nat_h = self.natural_size()
+            w, h = max(min(px(1280), max_w), min(nat_w, max_w)), \
+                   max(min(px(780), max_h), min(nat_h, max_h))
             x, y = wx + (ww - w) // 2, wy + (wh - h) // 3
             m = re.match(r"^(\d+)x(\d+)([+-]-?\d+)([+-]-?\d+)$", self.settings.window_geometry or "")
             if self.settings.remember_window and m:
                 w, h = min(max_w, max(int(m[1]), min(px(640), max_w))), min(max_h, max(int(m[2]), min(px(400), max_h)))
                 x, y = int(m[3]), int(m[4])
-            scaling.clamp_window(root, width=w, height=h, x=x, y=y, grow=True)
+            mw, mh = self.chrome_minimums()
+            scaling.clamp_window(root, width=w, height=h, x=x, y=y, grow=True, min_width=mw, min_height=mh)
             if self.settings.remember_window and self.settings.window_zoomed:
                 try:
                     root.state("zoomed")
@@ -288,12 +310,16 @@ class App:
             ratio = (self.factor / old_factor) if old_factor else 1.0
             w = min(max_w, int(round(root.winfo_width() * ratio)))
             h = min(max_h, int(round(root.winfo_height() * ratio)))
-            scaling.clamp_window(root, width=w, height=h, grow=True)
+            mw, mh = self.chrome_minimums()
+            scaling.clamp_window(root, width=w, height=h, grow=True, min_width=mw, min_height=mh)
         self._layout_actions()
+        self._layout_shell()
 
     def _build_footer_links(self, parent):
-        bar = tk.Frame(parent, bg=T.VOID)
-        bar.pack(side="bottom", fill="x", padx=px(22), pady=(0, px(8)))
+        bar = self._links_bar = tk.Frame(parent, bg=T.VOID)
+        inner = tk.Frame(bar, bg=T.VOID)
+        inner.pack(fill="x", padx=px(22), pady=(0, px(8)))
+        bar = inner
         tk.Label(bar, text=f"{APP_NAME} v{APP_VERSION}  ·  MIT", bg=T.VOID, fg=T.TEXT_MUTED, font=self.f_small).pack(side="left")
         sep = lambda: tk.Label(bar, text="·", bg=T.VOID, fg=T.TEXT_MUTED, font=self.f_small).pack(side="left", padx=px(6))
         sep()
@@ -436,9 +462,10 @@ class App:
         When the buttons no longer fit beside the progress bar (large font on a small
         work area) they wrap onto their own row so CONVERT stays visible.
         """
-        inner = tk.Frame(parent, bg=T.VOID)
-        inner.pack(side="bottom", fill="x", padx=px(22), pady=(px(10), px(6)))
-        tk.Frame(parent, bg=T.VOID_LINE, height=hair()).pack(side="bottom", fill="x", padx=px(22))
+        bar = self._actions_bar = tk.Frame(parent, bg=T.VOID)
+        tk.Frame(bar, bg=T.VOID_LINE, height=hair()).pack(fill="x", padx=px(22))
+        inner = tk.Frame(bar, bg=T.VOID)
+        inner.pack(fill="x", padx=px(22), pady=(px(10), px(6)))
         btns = tk.Frame(inner, bg=T.VOID)
         self.open_btn = FlatButton(btns, "Open output folder", self.open_output, font=self.f_btn, pady=10)
         self.cancel_btn = FlatButton(btns, "Cancel", self.cancel, kind="ghost", font=self.f_btn, pady=10)
@@ -504,6 +531,107 @@ class App:
             self.convert_btn.pack(side="bottom", anchor="e")
             self.cancel_btn.pack(side="bottom", anchor="e", pady=(px(4), px(4)))
             self.open_btn.pack(side="bottom", anchor="e")
+
+    def _actions_reserved_height(self) -> int:
+        """Minimum height of the pinned CONVERT/action band (divider + at least one button row)."""
+        btn_h = px(36)
+        try:
+            btn_h = max(btn_h, self.convert_btn.winfo_reqheight())
+        except Exception:
+            pass
+        try:
+            self._actions_bar.update_idletasks()
+            bar_h = self._actions_bar.winfo_reqheight()
+        except Exception:
+            bar_h = 0
+        return max(btn_h + px(28), bar_h, px(48))
+
+    def _on_shell_configure(self, event):
+        if event.widget is not getattr(self, "_chrome", None):
+            return
+        self._layout_actions()
+        self._layout_shell()
+
+    def _layout_shell(self):
+        """Place header, scrolling body, pinned actions and links. CONVERT keeps a reserved height."""
+        parent = getattr(self, "_chrome", None)
+        actions = getattr(self, "_actions_bar", None)
+        if parent is None or actions is None or getattr(self, "_body_bar", None) is None:
+            return
+        self._update_shell_request()
+        parent.update_idletasks()
+        W, H = max(1, parent.winfo_width()), max(1, parent.winfo_height())
+        if W <= 1 or H <= 1:
+            return
+        hh = max(1, self._head_bar.winfo_reqheight())
+        lh = max(1, self._links_bar.winfo_reqheight())
+        ah = self._actions_reserved_height()
+        if hh + ah + lh <= H:
+            body_h = H - hh - ah - lh
+        else:
+            # Desktop smaller than chrome: drop the body first, then links, then header.
+            # The CONVERT band keeps its reserved height unless the window is shorter than that.
+            ah = min(ah, H)
+            leftover = max(0, H - ah)
+            hh = min(hh, leftover)
+            lh = min(lh, max(0, leftover - hh))
+            body_h = max(0, H - hh - ah - lh)
+        y_body = hh
+        y_act = hh + body_h
+        y_links = hh + body_h + ah
+        key = (W, H, hh, body_h, ah, lh)
+        if key == self._shell_key:
+            return
+        self._shell_key = key
+        self._head_bar.place(x=0, y=0, width=W, height=hh)
+        self._body_bar.place(x=0, y=y_body, width=W, height=body_h)
+        self._actions_bar.place(x=0, y=y_act, width=W, height=ah)
+        self._links_bar.place(x=0, y=y_links, width=W, height=lh)
+        self._update_shell_request()
+
+    def natural_size(self):
+        """Unclamped content size of the four chrome bands (header, body, actions, links)."""
+        self._update_shell_request()
+        parent = getattr(self, "_chrome", None)
+        if parent is None:
+            return 1, 1
+        try:
+            w, h = int(parent.cget("width") or 0), int(parent.cget("height") or 0)
+        except Exception:
+            w = h = 0
+        if w <= 1:
+            w = max(1, parent.winfo_reqwidth())
+        if h <= 1:
+            h = max(1, parent.winfo_reqheight())
+        return w, h
+
+    def _update_shell_request(self):
+        """Keep a meaningful requested size so first placement and tests can see the natural chrome."""
+        parent = getattr(self, "_chrome", None)
+        if parent is None or getattr(self, "_body_bar", None) is None:
+            return 1, 1
+        try:
+            parent.update_idletasks()
+            nat_w = max(
+                self._head_bar.winfo_reqwidth(),
+                self._body_bar.winfo_reqwidth(),
+                self._actions_bar.winfo_reqwidth(),
+                self._links_bar.winfo_reqwidth(),
+                1,
+            )
+            body_nat = self._body_bar.winfo_reqheight()
+            try:
+                body_nat = max(body_nat, self._body_bar.body.winfo_reqheight())
+            except Exception:
+                pass
+            nat_h = (self._head_bar.winfo_reqheight()
+                     + body_nat
+                     + self._actions_reserved_height()
+                     + self._links_bar.winfo_reqheight())
+            parent.configure(width=nat_w, height=nat_h)
+            return nat_w, nat_h
+        except Exception:
+            return 1, 1
 
     # ------------------------------------------------------------------ settings, about, updates
     def open_settings(self):

@@ -203,7 +203,13 @@ def frame_rect(win) -> tuple[int, int, int, int]:
     except Exception:
         gx, gy = cx, cy
 
-    native = _windows_visible_frame(win)
+    native = None
+    try:
+        mapped = bool(win.winfo_ismapped())
+    except Exception:
+        mapped = False
+    if mapped:
+        native = _windows_visible_frame(win)
     # Geometry origin sits at or above/left of the client when it describes the frame.
     fx, fy = min(cx, gx), min(cy, gy)
     left = max(0, cx - fx)
@@ -268,20 +274,22 @@ def _typical_decoration() -> tuple[int, int]:
 
 def decoration(win) -> tuple[int, int]:
     """(extra width, extra height) added by the window frame and title bar around the client."""
+    # An unmapped (withdrawn) HWND on Windows often reports a stale or nonsense DWM frame
+    # that is much larger than the real caption; using it would clamp the window to 80px.
+    try:
+        if not win.winfo_ismapped():
+            return _typical_decoration()
+    except Exception:
+        return _typical_decoration() if os.name == "nt" else (0, 0)
     win.update_idletasks()
     try:
-        cx, cy = int(win.winfo_rootx()), int(win.winfo_rooty())
         cw, ch = max(1, int(win.winfo_width())), max(1, int(win.winfo_height()))
     except Exception:
         return _typical_decoration() if os.name == "nt" else (0, 0)
     fx, fy, fr, fb = frame_rect(win)
     dw, dh = max(0, (fr - fx) - cw), max(0, (fb - fy) - ch)
     if (dw, dh) == (0, 0):
-        try:
-            if not win.winfo_ismapped():
-                return _typical_decoration()
-        except Exception:
-            return _typical_decoration()
+        return _typical_decoration() if os.name == "nt" else (0, 0)
     return (dw, dh)
 
 
@@ -356,12 +364,14 @@ def clamp_window(win, width=None, height=None, x=None, y=None, grow: bool = True
         cur_fx, cur_fy, _, _ = frame_rect(win)
         geo_x = px_ + (gx - cur_fx)
         geo_y = py_ + (gy - cur_fy)
-        _drop_minsize(win, w, h)
+        _drop_minsize(win, max(w, int(min_width or 0), 80), max(h, int(min_height or 0), 80))
         try:
             win.maxsize(max_w, max_h)
         except Exception:
             pass
         win.geometry(f"{w}x{h}+{geo_x}+{geo_y}")
+        win._tektribe_desired = (w, h, geo_x, geo_y)
+        win._tektribe_min = (int(min_width or 0), int(min_height or 0))
         win.update_idletasks()
         mfx, mfy, mfr, mfb = frame_rect(win)
         last = (win.winfo_width(), win.winfo_height(), win.winfo_rootx(), win.winfo_rooty())
@@ -421,7 +431,16 @@ def clamp_when_mapped(win) -> None:
         try:
             if not win.winfo_exists():
                 return
-            clamp_window(win, grow=False)
+            min_w, min_h = getattr(win, "_tektribe_min", (0, 0))
+            desired = getattr(win, "_tektribe_desired", None)
+            # A withdrawn window often keeps the 200x200 Tk default; re-apply the size we asked for.
+            if desired and not getattr(win, "_tektribe_applied_desired", False):
+                win._tektribe_applied_desired = True
+                dw, dh, dx, dy = desired
+                clamp_window(win, width=dw, height=dh, x=dx, y=dy, grow=True,
+                             min_width=min_w, min_height=min_h)
+            else:
+                clamp_window(win, grow=False, min_width=min_w, min_height=min_h)
         except Exception:
             return
 

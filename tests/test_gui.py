@@ -93,13 +93,14 @@ class GuiTests(unittest.TestCase):
         app = self.make_app(ui_scale=100)
         ls1 = app.f_body.metrics("linespace")
         rh1 = int(app.tree_style_rowheight) if hasattr(app, "tree_style_rowheight") else None
-        w1 = self.root.winfo_reqwidth()
+        w1, _ = app.natural_size()
         app.apply_settings(self.replace(app.settings, ui_scale=200))
         self.root.update()
         self.assertAlmostEqual(self.scaling.factor(), 2.0, places=2)
         self.assertGreaterEqual(app.f_body.metrics("linespace"), int(ls1 * 1.8))
         self.assertEqual(px(10), 20)
-        self.assertGreater(self.root.winfo_reqwidth(), int(w1 * 1.6))
+        w2, _ = app.natural_size()
+        self.assertGreater(w2, int(w1 * 1.6))
         row = int(ttk_style(app, "Treeview", "rowheight"))
         self.assertGreaterEqual(row, int(app.f_body.metrics("linespace")))
 
@@ -339,13 +340,43 @@ class GuiTests(unittest.TestCase):
         app = self.make_app(ui_scale=150, font_size=11)
         self.root.update()
         min_w, min_h = self.root.minsize()
-        self.assertGreaterEqual(self.root.winfo_reqwidth(), min_w)
+        nat_w, nat_h = app.natural_size()
+        self.assertGreaterEqual(nat_w, min_w)
         self.assertLessEqual(min_w, int(self.root.winfo_screenwidth()))
         self.assertLessEqual(min_h, int(self.root.winfo_screenheight()))
-        small = self.root.winfo_reqwidth()
         app.apply_settings(self.replace(app.settings, ui_scale=100, font_size=9))
         self.root.update()
-        self.assertLess(self.root.winfo_reqwidth(), small)
+        shrink_w, _ = app.natural_size()
+        self.assertLess(shrink_w, nat_w)
+
+    def _log_display(self, win=None, label=""):
+        """Print the runner's real screen and work-area so CI failures can be judged fairly."""
+        from tektribe_converter import scaling
+        w = win or self.root
+        try:
+            w.update_idletasks()
+        except Exception:
+            pass
+        wx, wy, ww, wh = scaling.work_area(w)
+        try:
+            fx, fy, fr, fb = scaling.frame_rect(w)
+            frame = f"{fr - fx}x{fb - fy} at {fx},{fy}"
+        except Exception as exc:
+            frame = f"unmeasured ({exc})"
+        print(
+            f"DISPLAY {label} screen={w.winfo_screenwidth()}x{w.winfo_screenheight()} "
+            f"work={ww}x{wh} at {wx},{wy} "
+            f"client={w.winfo_width()}x{w.winfo_height()} frame={frame} "
+            f"dpi={scaling.detect_dpi(w):.0f} awareness={scaling.AWARENESS}",
+            flush=True,
+        )
+
+    def _work_too_small(self, win=None):
+        wx, wy, ww, wh = self._work(win)
+        if ww < 640 or wh < 480:
+            return (f"work area {ww}x{wh} is smaller than 640x480; "
+                    "frame-inside-work-area assertion is not meaningful on this desktop")
+        return None
 
     def _realize(self, win=None):
         """Map the window and flush the after-idle re-clamp so the real frame is counted."""
@@ -443,17 +474,50 @@ class GuiTests(unittest.TestCase):
         self._assert_inside_work(about.btn_close, about.win)
         about.win.destroy()
 
+    def test_log_runner_display_geometry(self):
+        """Always log the runner's screen and work area (does not assert geometry)."""
+        app = self.make_app()
+        self._realize()
+        self._log_display(self.root, "runner")
+        self.assertTrue(app.convert_btn.winfo_exists())
+
+    def test_convert_stays_mapped_when_window_is_tiny(self):
+        """Even if the client is shorter than header+actions+links, CONVERT stays mapped."""
+        app = self.make_app(ui_scale=200, font_size=28)
+        self._realize()
+        self.root.minsize(200, 80)
+        self.root.geometry("640x220+0+0")
+        self.root.update_idletasks()
+        self.root.update()
+        app._layout_actions()
+        app._layout_shell()
+        self.root.update()
+        self._log_display(self.root, "tiny-640x220")
+        btn = app.convert_btn
+        self.assertTrue(btn.winfo_ismapped() or btn.winfo_viewable(), "CONVERT unmapped in a tiny window")
+        self.assertGreater(btn.winfo_width(), 8, "CONVERT has no width")
+        self.assertGreater(btn.winfo_height(), 8, "CONVERT has no height")
+
     def test_main_window_stays_in_work_area_at_max_scale(self):
         app = self.make_app(ui_scale=200, font_size=28)
         self._realize()
+        self._log_display(self.root, "main@max-scale")
+        # CONVERT is pinned outside the scrolling body with a reserved height; it must
+        # stay mapped after any clamp, even on a small runner desktop.
+        btn = app.convert_btn
+        self.assertTrue(btn.winfo_ismapped() or btn.winfo_viewable(), "CONVERT unmapped after clamp")
+        self.assertGreater(btn.winfo_width(), 8)
+        self.assertGreater(btn.winfo_height(), 8)
+        reason = self._work_too_small()
+        if reason:
+            self.skipTest(reason)
         wx, wy, ww, wh = self._work(self.root)
         from tektribe_converter.scaling import frame_rect
         fx, fy, fr, fb = frame_rect(self.root)
         self.assertGreaterEqual(fy, wy - 2)
         self.assertLessEqual(fb, wy + wh + 2)
         self.assertLessEqual(fr - fx, ww + 2)
-        # The CONVERT footer is packed at the bottom of the shell, so it must stay on screen.
-        self._assert_inside_work(app.convert_btn, self.root)
+        self._assert_inside_work(btn, self.root)
 
 
 def ttk_style(app, style, option):
