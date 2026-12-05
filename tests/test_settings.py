@@ -63,7 +63,9 @@ class SettingsTests(unittest.TestCase):
                                 "custom_bg": "123456", "default_presets": ["nope", 3], "open_output_when_done": "yes",
                                 "window_geometry": "rm -rf /", "default_opus_ext": ".mp9"})
         self.assertEqual(s.font_size, FONT_SIZE_MAX)
-        self.assertEqual(s.ui_scale, 300)
+        self.assertEqual(s.ui_scale, 200)
+        self.assertEqual(Settings.from_dict({"ui_scale": 250}).ui_scale, 200)
+        self.assertEqual(Settings.parse_scale("300%"), 200)
         self.assertEqual(s.theme, "emerald")
         self.assertEqual(s.custom_text, "")
         self.assertEqual(s.custom_bg, "#123456")
@@ -84,7 +86,7 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(Settings.scale_choices()[0], "Auto")
         self.assertEqual(Settings.parse_scale("Auto"), 0)
         self.assertEqual(Settings.parse_scale("175%"), 175)
-        self.assertEqual(Settings.scale_choices()[-1], "300%")
+        self.assertEqual(Settings.scale_choices()[-1], "200%")
 
 
 class ThemeTests(unittest.TestCase):

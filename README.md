@@ -4,7 +4,7 @@ A local Windows app that turns WAV / FLAC / AIFF masters into light, fully tagge
 
 ## Download
 
-**[Download TekTribeAudioConverter.exe](https://github.com/Napistu69/TekTribe-Audio-Converter/releases/latest/download/TekTribeAudioConverter.exe)** — latest Windows build.
+**[Download TekTribeAudioConverter.exe](https://github.com/Napistu69/TekTribe-Audio-Converter/releases/latest/download/TekTribeAudioConverter.exe)** — latest Windows build (v1.1.1).
 
 Also on the **[Releases](https://github.com/Napistu69/TekTribe-Audio-Converter/releases)** page, with a `TekTribeAudioConverter.exe.sha256` file. Verify the download:
 
@@ -23,7 +23,7 @@ Open **⚙ Settings** in the header (or press `Ctrl+,`). Changes show up live in
 
 ![Settings window](docs/ui_settings.png)
 
-- **UI scale.** The window follows your monitor's real DPI (per-monitor DPI aware on Windows), so it's no longer tiny on a 4K screen. **Auto** reads the display; if Windows is still at 100% on a 3840 px wide screen, Auto steps up to 150%. Pick **100–300%** to override it. Every size in the app (padding, rows, buttons, icons, covers, the window itself) goes through that one scale. Windows never grow past the visible work area (the screen minus the taskbar). The Settings footer (OK, Apply, Cancel, Reset) stays pinned at the bottom; the panels scroll, and the two columns collapse to one when the window is narrow. Enter saves, Esc cancels. The same clamp applies to the main window and the About box.
+- **UI scale.** The window follows your monitor's real DPI (per-monitor DPI aware on Windows), so it's no longer tiny on a 4K screen. **Auto** reads the display; if Windows is still at 100% on a 3840 px wide screen, Auto steps up to 150%. Pick **100–200%** to override it. Auto is also capped at 200%. Every size in the app (padding, rows, buttons, icons, covers, the window itself) goes through that one scale. Windows never grow past the visible work area (the screen minus the taskbar). The Settings footer (OK, Apply, Cancel, Reset) stays pinned at the bottom; the panels scroll, and the two columns collapse to one when the window is narrow. Enter saves, Esc cancels. The same clamp applies to the main window and the About box.
 - **Font and size.** Any installed font, 7–28 pt, with a live preview.
 - **Colours.** Presets: **Emerald forest** (default), **Forest**, **Void** (the original dark teal), **High contrast** and **Light**. You can also override **text**, **accent**, **background** and the **Convert button** colour with a colour picker or a `#RRGGBB` code. Panels, borders and hover colours follow your background. The window warns when a combination is hard to read. **Reset to defaults** undoes it all.
 - **Behaviour.** Default output folder, default formats (**Use current formats as default**), open the output folder when a conversion finishes, remember window size and position, and check for updates on startup (off by default).

@@ -76,6 +76,8 @@ class App:
         self._build_shell()
         self._place_window(first=True)
         scaling.clamp_when_mapped(root)
+        root.bind("<Configure>", lambda e: self._layout_actions() if e.widget is root else None, add="+")
+        self._layout_actions()
         style_titlebar(root, T.is_dark(T.VOID))
         self.refresh_ffmpeg()
         root.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -261,8 +263,9 @@ class App:
         wx, wy, ww, wh = scaling.work_area(root)
         deco_w, deco_h = scaling.decoration(root)
         max_w, max_h = max(80, ww - deco_w), max(80, wh - deco_h)
-        # Never force a minimum larger than the work area: the body scrolls if content is taller.
-        root.minsize(min(px(640), max_w), min(px(400), max_h))
+        # A modest floor only: never pin minsize to the work area, or clamp cannot shrink
+        # the frame (title bar included) back inside it.
+        root.minsize(min(px(400), max_w), min(px(300), max_h))
         try:
             root.maxsize(max_w, max_h)
         except tk.TclError:
@@ -286,6 +289,7 @@ class App:
             w = min(max_w, int(round(root.winfo_width() * ratio)))
             h = min(max_h, int(round(root.winfo_height() * ratio)))
             scaling.clamp_window(root, width=w, height=h, grow=True)
+        self._layout_actions()
 
     def _build_footer_links(self, parent):
         bar = tk.Frame(parent, bg=T.VOID)
@@ -427,26 +431,79 @@ class App:
         self.summary.pack(fill="x", pady=(px(6), 0))
 
     def _build_actions(self, parent):
-        """Full-width footer: status + progress on the left, actions on the right."""
+        """Full-width footer: status + progress on the left, actions on the right.
+
+        When the buttons no longer fit beside the progress bar (large font on a small
+        work area) they wrap onto their own row so CONVERT stays visible.
+        """
         inner = tk.Frame(parent, bg=T.VOID)
         inner.pack(side="bottom", fill="x", padx=px(22), pady=(px(10), px(6)))
         tk.Frame(parent, bg=T.VOID_LINE, height=hair()).pack(side="bottom", fill="x", padx=px(22))
         btns = tk.Frame(inner, bg=T.VOID)
-        btns.pack(side="right")
         self.open_btn = FlatButton(btns, "Open output folder", self.open_output, font=self.f_btn, pady=10)
-        self.open_btn.pack(side="left")
         self.cancel_btn = FlatButton(btns, "Cancel", self.cancel, kind="ghost", font=self.f_btn, pady=10)
-        self.cancel_btn.pack(side="left", padx=px(8))
         self.convert_btn = FlatButton(btns, "CONVERT", self.start, kind="primary", font=self.f_cta, padx=34, pady=10)
-        self.convert_btn.pack(side="left")
         prog = tk.Frame(inner, bg=T.VOID)
-        prog.pack(side="left", fill="x", expand=True, padx=(0, px(24)))
         top = tk.Frame(prog, bg=T.VOID)
         top.pack(fill="x")
         tk.Label(top, textvariable=self.status_var, bg=T.VOID, fg=T.TEXT_MUTED, font=self.f_small).pack(side="left")
         tk.Label(top, textvariable=self.pct_var, bg=T.VOID, fg=T.CYAN, font=self.f_head).pack(side="right")
         self.progress = ttk.Progressbar(prog, style="Void.Horizontal.TProgressbar", maximum=1000)
         self.progress.pack(fill="x", pady=(px(6), 0))
+        self._actions_inner, self._actions_btns, self._actions_prog = inner, btns, prog
+        self._actions_mode = None
+        self._layout_actions()
+        inner.bind("<Configure>", lambda e: self._layout_actions())
+
+    def _layout_actions(self):
+        """Keep CONVERT on screen: one row when there is room, otherwise wrap the buttons."""
+        inner = getattr(self, "_actions_inner", None)
+        if not inner:
+            return
+        btns, prog = self._actions_btns, self._actions_prog
+        buttons = (self.open_btn, self.cancel_btn, self.convert_btn)
+        inner.update_idletasks()
+        avail = inner.winfo_width() if inner.winfo_width() > 1 else max(1, self.root.winfo_width() - px(44))
+        btn_need = sum(b.winfo_reqwidth() for b in buttons) + px(16)
+        prog_need = prog.winfo_reqwidth()
+        if btn_need + prog_need + px(24) <= avail:
+            mode = "row"
+        elif btn_need <= avail:
+            mode = "split"
+        else:
+            mode = "stack"
+        # Re-run when the available width changes, or a button was unmapped after a clamp.
+        key = (mode, avail)
+        try:
+            mapped = all(b.winfo_ismapped() or not b.winfo_exists() for b in buttons)
+        except Exception:
+            mapped = False
+        if key == self._actions_mode and mapped:
+            return
+        self._actions_mode = key
+        for b in buttons:
+            b.pack_forget()
+        btns.pack_forget()
+        prog.pack_forget()
+        if mode == "row":
+            self.open_btn.pack(side="left")
+            self.cancel_btn.pack(side="left", padx=px(8))
+            self.convert_btn.pack(side="left")
+            btns.pack(side="right")
+            prog.pack(side="left", fill="x", expand=True, padx=(0, px(24)))
+        elif mode == "split":
+            self.open_btn.pack(side="left")
+            self.cancel_btn.pack(side="left", padx=px(8))
+            self.convert_btn.pack(side="left")
+            prog.pack(side="top", fill="x")
+            btns.pack(side="bottom", anchor="e", pady=(px(6), 0))
+        else:
+            # Widest first at the bottom: CONVERT stays the last, fully visible button.
+            prog.pack(side="top", fill="x")
+            btns.pack(side="bottom", anchor="e", fill="x", pady=(px(6), 0))
+            self.convert_btn.pack(side="bottom", anchor="e")
+            self.cancel_btn.pack(side="bottom", anchor="e", pady=(px(4), px(4)))
+            self.open_btn.pack(side="bottom", anchor="e")
 
     # ------------------------------------------------------------------ settings, about, updates
     def open_settings(self):

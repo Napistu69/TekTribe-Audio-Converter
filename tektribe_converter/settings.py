@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass, field, fields
 from . import config
 from . import theme
 from .presets import PRESETS
-from .scaling import UI_SCALE_CHOICES
+from .scaling import UI_SCALE_CHOICES, UI_SCALE_MAX
 
 FONT_SIZE_MIN, FONT_SIZE_MAX, FONT_SIZE_DEFAULT = 7, 28, 9
 DEFAULT_PRESET_KEYS = ["m4a_256", "mp3_320", "opus_160", "flac_8"]
@@ -17,7 +17,7 @@ class Settings:
     # appearance
     font_family: str = ""            # "" = automatic (Segoe UI on Windows)
     font_size: int = FONT_SIZE_DEFAULT
-    ui_scale: int = 0                # 0 = Auto, else 100..300 (percent)
+    ui_scale: int = 0                # 0 = Auto, else 100..200 (percent)
     theme: str = theme.DEFAULT_THEME
     custom_text: str = ""
     custom_accent: str = ""
@@ -66,7 +66,7 @@ class Settings:
             d.font_size = int(min(FONT_SIZE_MAX, max(FONT_SIZE_MIN, round(size))))
         scale = raw.get("ui_scale")
         if isinstance(scale, (int, float)) and not isinstance(scale, bool):
-            d.ui_scale = 0 if scale == 0 else int(min(300, max(100, round(scale))))
+            d.ui_scale = 0 if scale == 0 else int(min(UI_SCALE_MAX, max(100, round(scale))))
         t = raw.get("theme")
         d.theme = t if t in theme.PRESETS else theme.DEFAULT_THEME
         for key in ("custom_text", "custom_accent", "custom_bg", "custom_action"):
@@ -103,7 +103,12 @@ class Settings:
     @staticmethod
     def parse_scale(label: str) -> int:
         label = (label or "").strip().rstrip("%")
-        return int(label) if label.isdigit() else 0
+        if not label.isdigit():
+            return 0
+        n = int(label)
+        if n <= 0:
+            return 0
+        return int(min(UI_SCALE_MAX, max(100, n)))
 
 
 def _valid_geometry(geo: str) -> bool:

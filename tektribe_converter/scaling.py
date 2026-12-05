@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import os
 
-MIN_FACTOR, MAX_FACTOR = 0.75, 3.0
-UI_SCALE_CHOICES = (100, 125, 150, 175, 200, 225, 250, 275, 300)   # percent; 0 means Auto
+MIN_FACTOR, MAX_FACTOR = 0.75, 2.0
+UI_SCALE_MAX = 200
+UI_SCALE_CHOICES = (100, 125, 150, 175, 200)   # percent; 0 means Auto
 
 _factor = 1.0
 AWARENESS = "unknown"   # what make_dpi_aware() managed to set; shown in About
@@ -103,11 +104,12 @@ def auto_factor(root) -> float:
     f = detect_dpi(root) / 96.0
     if root.winfo_screenwidth() >= 3000 and f < 1.5:
         f = 1.5
+    f = min(f, MAX_FACTOR)      # Auto never exceeds 200%
     return round(f * 20) / 20   # nearest 5%
 
 
 def resolve(root, percent: int) -> float:
-    """percent == 0 -> Auto, else an explicit 100..300 override."""
+    """percent == 0 -> Auto, else an explicit 100..200 override."""
     return auto_factor(root) if not percent else percent / 100.0
 
 
@@ -169,32 +171,78 @@ def _windows_work_area(win) -> tuple[int, int, int, int] | None:
     return None
 
 
-def frame_rect(win) -> tuple[int, int, int, int]:
-    """Outer frame of a toplevel (including the title bar), in screen pixels."""
-    if os.name == "nt":
-        try:
-            import ctypes
-            from ctypes import wintypes
-
-            class RECT(ctypes.Structure):
-                _fields_ = [("left", wintypes.LONG), ("top", wintypes.LONG),
-                            ("right", wintypes.LONG), ("bottom", wintypes.LONG)]
-
-            user32 = ctypes.windll.user32
-            hwnd = user32.GetParent(win.winfo_id()) or win.winfo_id()
-            r = RECT()
-            if user32.GetWindowRect(hwnd, ctypes.byref(r)):
-                return (r.left, r.top, r.right, r.bottom)
-        except Exception:
-            pass
-    win.update_idletasks()
-    # Without a window manager (Xvfb) the client is the frame. Prefer winfo_y when it looks like a frame top.
+def _toplevel_hwnd(win):
+    """The decorated top-level HWND for a Tk window, or None when not on Windows."""
+    if os.name != "nt":
+        return None
     try:
-        x = int(win.winfo_rootx())
-        y = int(win.winfo_y()) if win.winfo_y() <= win.winfo_rooty() else int(win.winfo_rooty())
-        return (x, y, x + int(win.winfo_width()), int(win.winfo_rooty()) + int(win.winfo_height()))
+        import ctypes
+        user32 = ctypes.windll.user32
+        hwnd = int(win.winfo_id())
+        root = user32.GetAncestor(hwnd, 2)  # GA_ROOT
+        return root or user32.GetParent(hwnd) or hwnd
+    except Exception:
+        return None
+
+
+def frame_rect(win) -> tuple[int, int, int, int]:
+    """Visible outer frame (title bar and borders included) in screen pixels: (left, top, right, bottom).
+
+    On Windows this is the DWM extended frame of the top-level HWND (the visible chrome, not the
+    invisible resize margins). Elsewhere, and as a check, it is inferred from the client origin
+    (winfo_rootx/rooty) and the geometry origin (winfo_x/winfo_y).
+    """
+    win.update_idletasks()
+    try:
+        cx, cy = int(win.winfo_rootx()), int(win.winfo_rooty())
+        cw, ch = max(1, int(win.winfo_width())), max(1, int(win.winfo_height()))
     except Exception:
         return (0, 0, 0, 0)
+    try:
+        gx, gy = int(win.winfo_x()), int(win.winfo_y())
+    except Exception:
+        gx, gy = cx, cy
+
+    native = _windows_visible_frame(win)
+    # Geometry origin sits at or above/left of the client when it describes the frame.
+    fx, fy = min(cx, gx), min(cy, gy)
+    left = max(0, cx - fx)
+    top = max(0, cy - fy)
+    right = left
+    bottom = left
+    inferred = (fx, fy, cx + cw + right, cy + ch + bottom)
+    if native is None:
+        return inferred
+    nx1, ny1, nx2, ny2 = native
+    # Never under-count: take the union so a missed caption or border still eats into the budget.
+    return (min(nx1, inferred[0]), min(ny1, inferred[1]), max(nx2, inferred[2]), max(ny2, inferred[3]))
+
+
+def _windows_visible_frame(win) -> tuple[int, int, int, int] | None:
+    hwnd = _toplevel_hwnd(win)
+    if not hwnd:
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class RECT(ctypes.Structure):
+            _fields_ = [("left", wintypes.LONG), ("top", wintypes.LONG),
+                        ("right", wintypes.LONG), ("bottom", wintypes.LONG)]
+
+        r = RECT()
+        # DWMWA_EXTENDED_FRAME_BOUNDS = 9: the visible frame, excluding the invisible resize border.
+        try:
+            if ctypes.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, ctypes.byref(r), ctypes.sizeof(r)) == 0:
+                if r.right > r.left and r.bottom > r.top:
+                    return (int(r.left), int(r.top), int(r.right), int(r.bottom))
+        except Exception:
+            pass
+        if ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(r)):
+            return (int(r.left), int(r.top), int(r.right), int(r.bottom))
+    except Exception:
+        return None
+    return None
 
 
 def _typical_decoration() -> tuple[int, int]:
@@ -203,9 +251,14 @@ def _typical_decoration() -> tuple[int, int]:
         try:
             import ctypes
             user32 = ctypes.windll.user32
-            # SM_CXSIZEFRAME=32, SM_CYSIZEFRAME=33, SM_CYCAPTION=4, SM_CXBORDER=5, SM_CYBORDER=6
-            frame_x = user32.GetSystemMetrics(32) or user32.GetSystemMetrics(5)
-            frame_y = user32.GetSystemMetrics(33) or user32.GetSystemMetrics(6)
+            # SM_CXSIZEFRAME=32, SM_CYSIZEFRAME=33, SM_CYCAPTION=4, SM_CXPADDEDBORDER=92
+            pad = 0
+            try:
+                pad = user32.GetSystemMetrics(92)
+            except Exception:
+                pad = 0
+            frame_x = (user32.GetSystemMetrics(32) or user32.GetSystemMetrics(5)) + pad
+            frame_y = (user32.GetSystemMetrics(33) or user32.GetSystemMetrics(6)) + pad
             caption = user32.GetSystemMetrics(4)
             return (max(0, frame_x * 2), max(0, caption + frame_y * 2))
         except Exception:
@@ -214,13 +267,15 @@ def _typical_decoration() -> tuple[int, int]:
 
 
 def decoration(win) -> tuple[int, int]:
-    """(extra width, extra height) added by the window frame and title bar."""
+    """(extra width, extra height) added by the window frame and title bar around the client."""
     win.update_idletasks()
+    try:
+        cx, cy = int(win.winfo_rootx()), int(win.winfo_rooty())
+        cw, ch = max(1, int(win.winfo_width())), max(1, int(win.winfo_height()))
+    except Exception:
+        return _typical_decoration() if os.name == "nt" else (0, 0)
     fx, fy, fr, fb = frame_rect(win)
-    cw, ch = max(1, win.winfo_width()), max(1, win.winfo_height())
     dw, dh = max(0, (fr - fx) - cw), max(0, (fb - fy) - ch)
-    # Withdrawn or not-yet-mapped windows have no frame, so the measure is 0. Reserve a typical frame
-    # on Windows so the first geometry does not overflow the work area once the title bar appears.
     if (dw, dh) == (0, 0):
         try:
             if not win.winfo_ismapped():
@@ -230,63 +285,107 @@ def decoration(win) -> tuple[int, int]:
     return (dw, dh)
 
 
+def _drop_minsize(win, w: int, h: int) -> None:
+    """Lower minsize so Tk will honour a shrink into the work area."""
+    try:
+        cur_w, cur_h = win.minsize()
+        win.minsize(min(cur_w or w, w), min(cur_h or h, h))
+    except Exception:
+        try:
+            win.minsize(w, h)
+        except Exception:
+            pass
+
+
 def clamp_window(win, width=None, height=None, x=None, y=None, grow: bool = True,
                  min_width: int = 0, min_height: int = 0) -> tuple[int, int, int, int]:
-    """Fit a toplevel into the work area. The title bar stays on-screen and reachable.
+    """Fit a toplevel into the work area. The full outer frame stays on-screen and reachable.
 
-    If grow is False the window is never made larger than it already is, except to honour
-    min_width/min_height (enough room for a pinned footer). It never exceeds the work area.
+    Client width/height are shrunk so that title bar and borders also fit. If grow is False the
+    window is never made larger than it already is, except to honour min_width/min_height (enough
+    room for a pinned footer). It never exceeds the work area. Several measure-and-correct passes
+    run so a guessed decoration or a first-map WM adjust is absorbed.
     """
     win.update_idletasks()
     wx, wy, ww, wh = work_area(win)
-    deco_w, deco_h = decoration(win)
-    max_w, max_h = max(80, ww - deco_w), max(80, wh - deco_h)
 
     def _size(cur, req, given):
         if given is not None:
             return given
         return cur if cur > 1 else req
 
-    w = _size(win.winfo_width(), win.winfo_reqwidth(), width)
-    h = _size(win.winfo_height(), win.winfo_reqheight(), height)
+    client_w = _size(win.winfo_width(), win.winfo_reqwidth(), width)
+    client_h = _size(win.winfo_height(), win.winfo_reqheight(), height)
     if not grow and win.winfo_width() > 1 and win.winfo_height() > 1:
-        w = min(w, win.winfo_width())
-        h = min(h, win.winfo_height())
-    w = min(max(80, int(w), int(min_width or 0)), max_w)
-    h = min(max(80, int(h), int(min_height or 0)), max_h)
+        client_w = min(client_w, win.winfo_width())
+        client_h = min(client_h, win.winfo_height())
+    client_w = max(80, int(client_w), int(min_width or 0))
+    client_h = max(80, int(client_h), int(min_height or 0))
 
-    if x is None or y is None:
-        fx, fy, fr, fb = frame_rect(win)
-        if x is None:
-            x = fx
-        if y is None:
-            y = fy
-    x, y = int(x), int(y)
-    # Keep the frame inside the work area (title bar at or below the top, bottom above the taskbar).
-    x = min(max(wx, x), wx + ww - (w + deco_w))
-    y = min(max(wy, y), wy + wh - (h + deco_h))
-    win.geometry(f"{w}x{h}+{x}+{y}")
-    try:
-        win.maxsize(max_w, max_h)
-    except Exception:
-        pass
-    win.update_idletasks()
-    # One correction pass in case the frame size we used was a guess (first map, or a WM adjust).
+    # Preferred frame position (screen coords). Default: keep the current frame, or the given x/y
+    # treated as a frame top-left when the caller passes one.
     fx, fy, fr, fb = frame_rect(win)
-    dx = dy = dw = dh = 0
-    if fx < wx:
-        dx = wx - fx
-    if fy < wy:
-        dy = wy - fy
-    if fr + dx > wx + ww:
-        dw = (fr + dx) - (wx + ww)
-    if fb + dy > wy + wh:
-        dh = (fb + dy) - (wy + wh)
-    if dx or dy or dw or dh:
-        w, h = max(80, win.winfo_width() - dw), max(80, win.winfo_height() - dh)
-        win.geometry(f"{w}x{h}+{x + dx}+{y + dy}")
+    if x is not None:
+        fx = int(x)
+    if y is not None:
+        fy = int(y)
+
+    last = None
+    for _ in range(5):
+        deco_w, deco_h = decoration(win)
+        max_w, max_h = max(80, ww - deco_w), max(80, wh - deco_h)
+        w = min(max(80, client_w), max_w)
+        h = min(max(80, client_h), max_h)
+        # Frame size we expect for this client
+        frame_w, frame_h = w + deco_w, h + deco_h
+        if frame_w > ww:
+            w = max(80, w - (frame_w - ww))
+            frame_w = w + deco_w
+        if frame_h > wh:
+            h = max(80, h - (frame_h - wh))
+            frame_h = h + deco_h
+        # Position the frame inside the work area.
+        px_ = min(max(wx, fx), wx + ww - frame_w)
+        py_ = min(max(wy, fy), wy + wh - frame_h)
+        # Convert frame origin to a Tk geometry origin: +x+y is the current winfo_x/y, which may
+        # be the frame or the client. Offset by (geometry origin - measured frame origin).
+        try:
+            gx, gy = int(win.winfo_x()), int(win.winfo_y())
+        except Exception:
+            gx, gy = fx, fy
+        cur_fx, cur_fy, _, _ = frame_rect(win)
+        geo_x = px_ + (gx - cur_fx)
+        geo_y = py_ + (gy - cur_fy)
+        _drop_minsize(win, w, h)
+        try:
+            win.maxsize(max_w, max_h)
+        except Exception:
+            pass
+        win.geometry(f"{w}x{h}+{geo_x}+{geo_y}")
         win.update_idletasks()
-    return (win.winfo_width(), win.winfo_height(), win.winfo_rootx(), win.winfo_rooty())
+        mfx, mfy, mfr, mfb = frame_rect(win)
+        last = (win.winfo_width(), win.winfo_height(), win.winfo_rootx(), win.winfo_rooty())
+        # Tight to the work area, no slack in the clamp itself (the test allows 2 px of rounding).
+        if mfx >= wx and mfy >= wy and mfr <= wx + ww and mfb <= wy + wh:
+            return last
+        # Next pass uses the real measured overflow.
+        if mfx < wx:
+            fx = mfx + (wx - mfx)
+        else:
+            fx = mfx
+        if mfy < wy:
+            fy = mfy + (wy - mfy)
+        else:
+            fy = mfy
+        if mfr > wx + ww:
+            client_w = max(80, win.winfo_width() - (mfr - (wx + ww)))
+        else:
+            client_w = win.winfo_width()
+        if mfb > wy + wh:
+            client_h = max(80, win.winfo_height() - (mfb - (wy + wh)))
+        else:
+            client_h = win.winfo_height()
+    return last or (win.winfo_width(), win.winfo_height(), win.winfo_rootx(), win.winfo_rooty())
 
 
 def fit_window(win, parent=None, grow: bool = True) -> tuple[int, int, int, int]:
@@ -307,13 +406,32 @@ def fit_window(win, parent=None, grow: bool = True) -> tuple[int, int, int, int]
     return clamp_window(win, width=w, height=h, x=x, y=y, grow=grow)
 
 
-def clamp_when_mapped(win):
-    """Bind once: when the window is first shown, clamp again so the real title bar is accounted for."""
+def clamp_when_mapped(win) -> None:
+    """Re-clamp once the window is shown, then again on idle, so the real title bar is counted."""
+
+    def _run(_from_idle=False):
+        if _from_idle:
+            if getattr(win, "_tektribe_clamped_idle", False):
+                return
+            win._tektribe_clamped_idle = True
+        else:
+            if getattr(win, "_tektribe_clamped_on_map", False):
+                return
+            win._tektribe_clamped_on_map = True
+        try:
+            if not win.winfo_exists():
+                return
+            clamp_window(win, grow=False)
+        except Exception:
+            return
+
     def _on_map(event):
         if event.widget is not win:
             return
-        if getattr(win, "_tektribe_clamped_on_map", False):
-            return
-        win._tektribe_clamped_on_map = True
-        clamp_window(win, grow=False)
+        _run(False)
+        try:
+            win.after_idle(lambda: _run(True))
+        except Exception:
+            pass
+
     win.bind("<Map>", _on_map, add="+")

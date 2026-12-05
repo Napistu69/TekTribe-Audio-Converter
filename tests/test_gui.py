@@ -18,6 +18,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 
+# Must run before the first Tk() so Windows reports work area and frame in the same
+# units the geometry uses (the same order as gui.main).
+from tektribe_converter import scaling as _scaling_for_dpi  # noqa: E402
+_scaling_for_dpi.make_dpi_aware()
+
 
 def _display_ok() -> bool:
     try:
@@ -64,10 +69,10 @@ class GuiTests(unittest.TestCase):
 
     def make_app(self, **kw):
         from tektribe_converter.gui import App
-        s = self.Settings()
-        s.ui_scale = kw.pop("ui_scale", 100)
-        for k, v in kw.items():
-            setattr(s, k, v)
+        d = self.Settings().to_dict()
+        d["ui_scale"] = kw.pop("ui_scale", 100)
+        d.update(kw)
+        s = self.Settings.from_dict(d)
         self.app = App(self.root, s)
         self.root.update()
         return self.app
@@ -97,8 +102,6 @@ class GuiTests(unittest.TestCase):
         self.assertGreater(self.root.winfo_reqwidth(), int(w1 * 1.6))
         row = int(ttk_style(app, "Treeview", "rowheight"))
         self.assertGreaterEqual(row, int(app.f_body.metrics("linespace")))
-        app.apply_settings(self.replace(app.settings, ui_scale=300))
-        self.assertAlmostEqual(self.scaling.factor(), 3.0, places=2)
 
     def test_font_size_and_family_apply(self):
         app = self.make_app()
@@ -344,6 +347,18 @@ class GuiTests(unittest.TestCase):
         self.root.update()
         self.assertLess(self.root.winfo_reqwidth(), small)
 
+    def _realize(self, win=None):
+        """Map the window and flush the after-idle re-clamp so the real frame is counted."""
+        w = win or self.root
+        try:
+            w.deiconify()
+        except Exception:
+            pass
+        w.update_idletasks()
+        w.update()
+        w.update_idletasks()
+        w.update()
+
     def _work(self, win=None):
         from tektribe_converter.scaling import work_area
         return work_area(win or self.root)
@@ -362,10 +377,9 @@ class GuiTests(unittest.TestCase):
         self.assertLessEqual(y2, wy + wh + 2, f"bottom {y2} > work {wy + wh}")
 
     def test_settings_footer_stays_visible_at_max_scale(self):
-        """The bug the Weaver hit: at font 28 and 300% the OK/Apply row must stay on screen."""
-        app = self.make_app(ui_scale=300, font_size=28)
-        self.root.deiconify()
-        self.root.update()
+        """The bug the Weaver hit: at font 28 and maximum scale the OK/Apply row must stay on screen."""
+        app = self.make_app(ui_scale=200, font_size=28)
+        self._realize()
         wx, wy, ww, wh = self._work(self.root)
         self.assertLessEqual(self.root.winfo_width(), ww)
         self.assertLessEqual(self.root.winfo_height(), wh)
@@ -390,7 +404,7 @@ class GuiTests(unittest.TestCase):
         dlg = app.open_settings()
         self.root.update()
         dlg.v_size.set("28")
-        dlg.v_scale.set("300%")
+        dlg.v_scale.set("200%")
         dlg.apply()
         self.root.update()
         wx, wy, ww, wh = self._work(dlg.win)
@@ -422,17 +436,16 @@ class GuiTests(unittest.TestCase):
         self.assertFalse(dlg2.win.winfo_exists())
 
     def test_about_footer_stays_visible_at_max_scale(self):
-        app = self.make_app(ui_scale=300, font_size=28)
-        self.root.deiconify()
+        app = self.make_app(ui_scale=200, font_size=28)
+        self._realize()
         about = app.open_about()
-        self.root.update()
+        self._realize(about.win)
         self._assert_inside_work(about.btn_close, about.win)
         about.win.destroy()
 
     def test_main_window_stays_in_work_area_at_max_scale(self):
-        app = self.make_app(ui_scale=300, font_size=28)
-        self.root.deiconify()
-        self.root.update()
+        app = self.make_app(ui_scale=200, font_size=28)
+        self._realize()
         wx, wy, ww, wh = self._work(self.root)
         from tektribe_converter.scaling import frame_rect
         fx, fy, fr, fb = frame_rect(self.root)

@@ -6,7 +6,7 @@ startup check on in Settings).
 """
 
 APP_NAME = "TekTribe Audio Converter"
-APP_VERSION = "1.1.0"          # single source of truth: the exe resource and the build spec read this too
+APP_VERSION = "1.1.1"          # single source of truth: the exe resource and the build spec read this too
 APP_COPYRIGHT = "Copyright (c) 2026 TekTribe / Napištu"
 APP_LICENSE = "MIT"
 
