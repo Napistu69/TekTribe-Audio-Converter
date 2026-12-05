@@ -14,6 +14,16 @@ block_cipher = None
 here = os.path.abspath(SPECPATH)
 is_win = sys.platform.startswith("win")
 
+# One version for everything: tektribe_converter/__init__.py -> the exe's Windows version resource.
+sys.path.insert(0, os.path.join(here, "tools"))
+import version_info as _vi  # noqa: E402
+
+_workpath = workpath          # injected by PyInstaller into the spec namespace
+os.makedirs(_workpath, exist_ok=True)
+version_file = os.path.join(_workpath, "version_info.generated.txt")
+with open(version_file, "w", encoding="utf-8") as _fh:
+    _fh.write(_vi.render())
+
 binaries = []
 inside = os.environ.get("TT_FFMPEG_INSIDE", "").strip()
 if inside:
@@ -38,6 +48,6 @@ exe = EXE(
     console=False,               # GUI app, no console window
     upx=False,                   # UPX-packed exes trip far more antivirus false positives
     icon=os.path.join(here, "assets", "icon.ico") if is_win else None,
-    version=os.path.join(here, "version_info.txt") if is_win else None,
+    version=version_file if is_win else None,
     runtime_tmpdir=None,
 )

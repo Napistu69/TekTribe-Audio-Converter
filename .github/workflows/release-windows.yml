@@ -31,15 +31,22 @@ jobs:
         continue-on-error: true
         run: choco install ffmpeg -y --no-progress
 
-      - name: End-to-end tests
+      - name: Tag matches the app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $v = python -c "from tektribe_converter import APP_VERSION; print(APP_VERSION)"
+          if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME does not match APP_VERSION v$v" }
+
+      - name: Tests (settings, themes, scaling, updates, GUI, end-to-end)
         shell: pwsh
         run: |
           $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + $env:Path
           if ((Get-Command ffmpeg -ErrorAction SilentlyContinue) -and (Get-Command ffprobe -ErrorAction SilentlyContinue)) {
-            python tests/test_converter.py
+            python -m unittest discover -s tests -v
           } else {
             Write-Host "::warning::ffmpeg/ffprobe not available; end-to-end tests skipped"
-            python -c "import tektribe_converter.engine, tektribe_converter.tagger, tektribe_converter.gui; print('imports OK')"
+            python -m unittest tests.test_settings tests.test_gui -v
           }
 
       - name: Build TekTribeAudioConverter.exe (ffmpeg not bundled)
@@ -74,5 +81,5 @@ jobs:
             dist/TekTribeAudioConverter.exe
             dist/TekTribeAudioConverter.exe.sha256
           body: |
-            Local, sovereign Windows build. ffmpeg is NOT bundled: place `ffmpeg.exe` beside the exe, pick it with **Change ffmpeg…**, or have it on `PATH`.
+            Local, sovereign Windows build. The only network call is the update check you trigger yourself. ffmpeg is NOT bundled: place `ffmpeg.exe` beside the exe, pick it with **Change ffmpeg…**, or have it on `PATH`.
             Verify the download against the `.sha256` file.

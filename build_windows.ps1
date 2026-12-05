@@ -44,8 +44,8 @@ $Dist = Join-Path $BuildRoot "dist"
 New-Item -ItemType Directory -Force -Path $BuildRoot | Out-Null
 if (Test-Path $Work) { Remove-Item -Recurse -Force $Work }   # only our own copy under BuildRoot
 New-Item -ItemType Directory -Force -Path $Work | Out-Null
-foreach ($item in @("app.py", "tektribe_converter", "assets", "tests", "tektribe_audio_converter.spec",
-                    "version_info.txt", "requirements.txt", "requirements-build.txt")) {
+foreach ($item in @("app.py", "tektribe_converter", "assets", "tests", "tools", "tektribe_audio_converter.spec",
+                    "requirements.txt", "requirements-build.txt")) {
   Copy-Item -Recurse -Force (Join-Path $Src $item) $Work
 }
 

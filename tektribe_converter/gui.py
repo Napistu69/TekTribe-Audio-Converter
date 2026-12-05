@@ -1,39 +1,38 @@
-"""Tk GUI for the TekTribe Audio Converter & Tagger."""
+"""Tk GUI for the TekTribe Audio Converter."""
 from __future__ import annotations
 
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
 import tkinter as tk
 import tkinter.font as tkfont
+import webbrowser
 from tkinter import filedialog, messagebox, ttk
 
-from . import APP_NAME, APP_VERSION, config
+from . import APP_NAME, APP_VERSION, URL_GITHUB, URL_OVERSEER, config, scaling, updates
 from . import theme as T
+from .dialogs import AboutDialog, SettingsDialog, style_titlebar
 from .engine import NAME_PATTERNS, ConvertOptions, Converter, SafetyError
 from .ffmpeg_locator import MISSING_HELP, FfmpegInfo, locate, remember
 from .models import AUDIO_INPUT_EXTS, AlbumMeta, Track, fmt_duration, probe_source, scan_folder
 from .presets import FAMILY_PRESETS, OutputSpec
-from .widgets import Chip, FlatButton, Panel, StatusPill, draw_mark
+from .scaling import hair, px
+from .settings import Settings
+from .widgets import Chip, FlatButton, Link, Panel, ScrollArea, StatusPill, draw_mark
 
 COVER_SIZES = {"Original image": None, "Max 1400 px (JPEG)": 1400, "Max 1000 px (JPEG)": 1000, "Max 600 px (JPEG)": 600}
 PROTECTED_HINTS = ("proton drive",)
+UI_FONTS = ["Segoe UI Variable Text", "Segoe UI", "Inter", "Noto Sans", "DejaVu Sans"]
+MONO_FONTS = ["Cascadia Mono", "Consolas", "JetBrains Mono", "DejaVu Sans Mono"]
+LOG_LIMIT = 600
 
 
-def enable_windows_dpi_awareness() -> None:
-    """Crisp text on HiDPI Windows. Must run before the Tk root exists."""
-    if os.name != "nt":
-        return
-    import ctypes
-    try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # per-monitor aware
-    except Exception:
-        try:
-            ctypes.windll.user32.SetProcessDPIAware()
-        except Exception:
-            pass
+def enable_windows_dpi_awareness() -> str:
+    """Kept for callers of v1.0: per-monitor DPI awareness before Tk exists (see scaling.make_dpi_aware)."""
+    return scaling.make_dpi_aware()
 
 
 def _pick_font(root, names, fallback):
@@ -42,78 +41,122 @@ def _pick_font(root, names, fallback):
 
 
 class App:
-    def __init__(self, root: tk.Tk):
+    def __init__(self, root: tk.Tk, settings: Settings | None = None):
         self.root = root
+        self.settings = settings or Settings.load()
         self.tracks: list[Track] = []
         self.cover_path = ""
         self.cover_img = None
+        self._cover_pil = None
+        self.cover_info_text = ""
         self.ffmpeg: FfmpegInfo = FfmpegInfo(None, "missing")
         self.events: queue.Queue = queue.Queue()
         self.converter: Converter | None = None
         self.worker: threading.Thread | None = None
         self.last_out = ""
+        self.total_jobs = 0
+        self.progress_value = 0.0
+        self.log_buffer: list[tuple[str, str | None]] = []
+        self.update_result: updates.UpdateResult | None = None
+        self._checking = False
         self._loading_track = False
+        self._ui_ready = False
+        self.shell: tk.Frame | None = None
 
-        dpi = root.winfo_fpixels("1i")
-        self.scale = max(1.0, dpi / 96.0)
-        self.px = lambda n: int(round(n * self.scale))
+        self.settings.apply_theme()
+        self.factor = scaling.resolve(root, self.settings.ui_scale)
+        scaling.apply_to_tk(root, self.factor)
+        self.f_body = self.f_small = self.f_head = self.f_title = self.f_btn = self.f_cta = self.f_mono = None
         self._fonts()
+        self._init_vars()
         self._styles()
         root.title(f"{APP_NAME}  ·  v{APP_VERSION}")
         root.configure(bg=T.VOID)
-        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-        w, h = min(self.px(1280), int(sw * 0.94)), min(self.px(780), int(sh * 0.88))
-        root.geometry(f"{w}x{h}+{max(0, (sw - w) // 2)}+{max(0, (sh - h) // 3)}")
-        root.minsize(min(self.px(1040), w), min(self.px(640), h))
         self._icon()
-        self._build()
-        self.refresh_tree()
+        self._build_shell()
+        self._place_window(first=True)
+        scaling.clamp_when_mapped(root)
+        style_titlebar(root, T.is_dark(T.VOID))
         self.refresh_ffmpeg()
-        cfg = config.load()
-        if cfg.get("last_output_dir"):
-            self.out_var.set(cfg["last_output_dir"])
-        self.root.after(60, self._poll)
+        root.protocol("WM_DELETE_WINDOW", self.on_close)
+        root.bind("<Control-comma>", lambda e: self.open_settings())
+        root.bind("<F1>", lambda e: self.open_about())
+        self._poll_id = self.root.after(60, self._poll)
+        if self.settings.check_updates_on_startup:
+            self.root.after(1500, lambda: self.check_updates(manual=False))
 
     # ------------------------------------------------------------------ setup
     def _fonts(self):
-        ui = _pick_font(self.root, ["Segoe UI Variable Text", "Segoe UI", "Inter", "Noto Sans", "DejaVu Sans"], "TkDefaultFont")
-        mono = _pick_font(self.root, ["Cascadia Mono", "Consolas", "JetBrains Mono", "DejaVu Sans Mono"], "TkFixedFont")
-        # 9 pt is the native Windows UI size; everything scales with DPI.
-        self.f_body = tkfont.Font(family=ui, size=9)
-        self.f_small = tkfont.Font(family=ui, size=8)
-        self.f_head = tkfont.Font(family=ui, size=8, weight="bold")
-        self.f_title = tkfont.Font(family=ui, size=15, weight="bold")
-        self.f_btn = tkfont.Font(family=ui, size=9, weight="bold")
-        self.f_cta = tkfont.Font(family=ui, size=11, weight="bold")
-        self.f_mono = tkfont.Font(family=mono, size=8)
+        s = self.settings
+        families = set(tkfont.families(self.root))
+        self.default_family = _pick_font(self.root, UI_FONTS, "TkDefaultFont")
+        family = s.font_family if s.font_family in families else self.default_family
+        mono = _pick_font(self.root, MONO_FONTS, "TkFixedFont")
+        n = s.font_size
+        specs = {
+            "f_body": dict(family=family, size=n), "f_small": dict(family=family, size=max(7, n - 1)),
+            "f_head": dict(family=family, size=max(7, n - 1), weight="bold"),
+            "f_title": dict(family=family, size=n + 6, weight="bold"), "f_btn": dict(family=family, size=n, weight="bold"),
+            "f_cta": dict(family=family, size=n + 2, weight="bold"), "f_mono": dict(family=mono, size=max(7, n - 1)),
+        }
+        for name, spec in specs.items():
+            font = getattr(self, name)
+            if font is None:
+                setattr(self, name, tkfont.Font(**spec))
+            else:
+                font.configure(**spec)
+
+    def _init_vars(self):
+        """Variables outlive the widgets, so the whole UI can be rebuilt without losing what was typed."""
+        s = self.settings
+        self.album_vars = {k: tk.StringVar() for k in ("artist", "album", "album_artist", "year", "genre", "comment")}
+        self.preset_vars = {}
+        for presets in FAMILY_PRESETS.values():
+            for pr in presets:
+                self.preset_vars[pr.key] = tk.BooleanVar(value=pr.key in s.default_presets)
+        self.opus_ext = tk.StringVar(value=s.default_opus_ext)
+        self.force_sub = tk.BooleanVar(value=False)
+        self.name_pattern = tk.StringVar(value=NAME_PATTERNS["nn_title"])
+        self.cover_size = tk.StringVar(value="Original image")
+        self.out_var = tk.StringVar(value=s.default_output_dir or config.load().get("last_output_dir", ""))
+        self.t_src = tk.StringVar(value="Select a track")
+        self.t_title = tk.StringVar()
+        self.t_no = tk.StringVar()
+        self.status_var = tk.StringVar(value="Ready")
+        self.pct_var = tk.StringVar(value="")
+        self.out_var.trace_add("write", lambda *a: self._update_summary())
+        self.t_title.trace_add("write", lambda *a: self.apply_track_edits())
+        self.t_no.trace_add("write", lambda *a: self.apply_track_edits())
 
     def _styles(self):
         st = ttk.Style(self.root)
         st.theme_use("clam")
+        arrow = px(16)
+        row_h = max(px(28), self.f_body.metrics("linespace") + px(12))
         st.configure(".", background=T.VOID_PANEL, foreground=T.TEXT, fieldbackground=T.VOID_RAISED,
                      bordercolor=T.VOID_LINE, lightcolor=T.VOID_LINE, darkcolor=T.VOID_LINE, troughcolor=T.VOID_RAISED,
                      focuscolor=T.TEAL, selectbackground=T.TEAL_DIM, selectforeground=T.ICE, font=self.f_body)
         st.configure("Treeview", background=T.VOID_RAISED, fieldbackground=T.VOID_RAISED, foreground=T.TEXT,
-                     rowheight=self.px(28), borderwidth=0)
+                     rowheight=row_h, borderwidth=0, font=self.f_body)
         st.map("Treeview", background=[("selected", T.TEAL_DIM)], foreground=[("selected", T.ICE)])
         st.configure("Treeview.Heading", background=T.VOID_PANEL, foreground=T.TEXT_MUTED, font=self.f_head,
-                     relief="flat", borderwidth=0, padding=(self.px(6), self.px(6)))
+                     relief="flat", borderwidth=0, padding=(px(6), px(6)))
         st.map("Treeview.Heading", background=[("active", T.VOID_HOVER)])
         st.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
         st.configure("Void.Horizontal.TProgressbar", troughcolor=T.VOID_RAISED, background=T.TEAL,
-                     lightcolor=T.CYAN, darkcolor=T.TEAL, bordercolor=T.VOID_LINE, thickness=self.px(8))
+                     lightcolor=T.CYAN, darkcolor=T.TEAL, bordercolor=T.VOID_LINE, thickness=px(8))
         st.configure("Vertical.TScrollbar", background=T.VOID_LINE, troughcolor=T.VOID_RAISED, arrowcolor=T.TEXT_MUTED,
-                     bordercolor=T.VOID_RAISED, gripcount=0)
+                     bordercolor=T.VOID_RAISED, gripcount=0, arrowsize=arrow)
         st.map("Vertical.TScrollbar", background=[("active", T.TEAL_DIM)])
         st.configure("TCombobox", fieldbackground=T.VOID_RAISED, background=T.VOID_RAISED, foreground=T.TEXT,
-                     arrowcolor=T.CYAN, bordercolor=T.VOID_LINE, padding=self.px(4))
+                     arrowcolor=T.CYAN, bordercolor=T.VOID_LINE, padding=px(4), arrowsize=arrow)
         st.map("TCombobox", fieldbackground=[("readonly", T.VOID_RAISED)], foreground=[("readonly", T.TEXT)],
                selectbackground=[("readonly", T.VOID_RAISED)], selectforeground=[("readonly", T.TEXT)],
                bordercolor=[("focus", T.TEAL)])
         st.configure("TSpinbox", fieldbackground=T.VOID_RAISED, background=T.VOID_RAISED, foreground=T.TEXT,
-                     arrowcolor=T.CYAN, bordercolor=T.VOID_LINE, padding=self.px(4))
+                     arrowcolor=T.CYAN, bordercolor=T.VOID_LINE, padding=px(4), arrowsize=arrow)
         st.configure("Void.TCheckbutton", background=T.VOID_PANEL, foreground=T.TEXT_MUTED, indicatorbackground=T.VOID_RAISED,
-                     indicatorforeground=T.CYAN, font=self.f_small)
+                     indicatorforeground=T.CYAN, font=self.f_small, indicatorsize=px(14), indicatormargin=px(4))
         st.map("Void.TCheckbutton", background=[("active", T.VOID_PANEL)], indicatorbackground=[("selected", T.TEAL_DIM)])
         self.root.option_add("*TCombobox*Listbox.background", T.VOID_RAISED)
         self.root.option_add("*TCombobox*Listbox.foreground", T.TEXT)
@@ -131,18 +174,44 @@ class App:
 
     def entry(self, parent, var, **kw):
         return tk.Entry(parent, textvariable=var, bg=T.VOID_RAISED, fg=T.TEXT, insertbackground=T.CYAN,
-                        relief="flat", highlightthickness=1, highlightbackground=T.VOID_LINE, highlightcolor=T.TEAL,
+                        relief="flat", highlightthickness=hair(), highlightbackground=T.VOID_LINE, highlightcolor=T.TEAL,
                         font=self.f_body, disabledbackground=T.VOID_PANEL, readonlybackground=T.VOID_PANEL, **kw)
 
     def label(self, parent, text, muted=True, font=None, **kw):
         return tk.Label(parent, text=text, bg=kw.pop("bg", T.VOID_PANEL), fg=T.TEXT_MUTED if muted else T.TEXT,
                         font=font or self.f_small, **kw)
 
-    # ------------------------------------------------------------------ layout
-    def _build(self):
-        px = self.px
+    # ------------------------------------------------------------------ display info
+    def auto_percent(self) -> int:
+        return int(round(scaling.auto_factor(self.root) * 100))
+
+    def display_summary(self) -> str:
+        mode = "Auto" if not self.settings.ui_scale else "manual"
+        dpi = scaling.detect_dpi(self.root)
+        wx, wy, ww, wh = scaling.work_area(self.root)
+        return (f"UI scale {self.factor * 100:.0f}% ({mode}), system {dpi:.0f} DPI, "
+                f"screen {self.root.winfo_screenwidth()}x{self.root.winfo_screenheight()}, "
+                f"work area {ww}x{wh} at {wx},{wy}, DPI awareness: {scaling.AWARENESS}")
+
+    # ------------------------------------------------------------------ shell / layout
+    def _build_shell(self):
+        if self.shell is not None:
+            self.shell.destroy()
+        self._ui_ready = False
+        self.shell = tk.Frame(self.root, bg=T.VOID)
+        self.shell.pack(fill="both", expand=True)
+        self._build(self.shell)
+        self._ui_ready = True
+        self.refresh_tree()
+        self._paint_cover()
+        self._sync_buttons()
+        self.progress["value"] = self.progress_value
+        self._paint_ffmpeg()
+        self._paint_update_label()
+
+    def _build(self, parent):
         # Header
-        head = tk.Frame(self.root, bg=T.VOID)
+        head = tk.Frame(parent, bg=T.VOID)
         head.pack(fill="x", padx=px(22), pady=(px(12), px(8)))
         mark = tk.Canvas(head, width=px(40), height=px(40), bg=T.VOID, highlightthickness=0)
         draw_mark(mark, px(40))
@@ -152,20 +221,26 @@ class App:
         row = tk.Frame(titles, bg=T.VOID)
         row.pack(anchor="w")
         tk.Label(row, text="TekTribe", bg=T.VOID, fg=T.GOLD, font=self.f_title).pack(side="left")
-        tk.Label(row, text="  Audio Converter & Tagger", bg=T.VOID, fg=T.TEXT, font=self.f_title).pack(side="left")
-        tk.Label(titles, text="WAV masters  →  M4A · MP3 · Opus · FLAC     100% local · no network · no telemetry · no DRM",
+        tk.Label(row, text=" Audio Converter", bg=T.VOID, fg=T.TEXT, font=self.f_title).pack(side="left")
+        tk.Label(titles, text="WAV masters  →  M4A · MP3 · Opus · FLAC     local conversion · no telemetry · no DRM",
                  bg=T.VOID, fg=T.TEXT_MUTED, font=self.f_small).pack(anchor="w")
         right = tk.Frame(head, bg=T.VOID)
         right.pack(side="right")
+        FlatButton(right, "⚙  Settings", self.open_settings, kind="secondary", font=self.f_small).pack(side="right")
+        FlatButton(right, "About", self.open_about, kind="ghost", font=self.f_small).pack(side="right", padx=(px(10), px(8)))
         self.locate_btn = FlatButton(right, "Locate ffmpeg.exe", self.locate_ffmpeg, kind="ghost", font=self.f_small)
         self.locate_btn.pack(side="right", padx=(px(10), 0))
-        self.pill = StatusPill(right, self.f_small, px)
+        self.pill = StatusPill(right, self.f_small)
         self.pill.pack(side="right")
-        tk.Frame(self.root, bg=T.VOID_LINE, height=1).pack(fill="x", padx=px(22))
+        tk.Frame(parent, bg=T.VOID_LINE, height=hair()).pack(fill="x", padx=px(22))
 
-        self._build_actions(self.root)
-        body = tk.Frame(self.root, bg=T.VOID)
-        body.pack(fill="both", expand=True, padx=px(22), pady=(px(12), px(2)))
+        self._build_footer_links(parent)
+        self._build_actions(parent)
+        # Body sits in a scroll area so the header and CONVERT footer stay on screen when the
+        # window is clamped to the work area (4K at a large font or scale).
+        scroll = ScrollArea(parent, bg=T.VOID)
+        scroll.pack(fill="both", expand=True, padx=px(22), pady=(px(12), px(2)))
+        body = scroll.body
         body.columnconfigure(0, weight=3, uniform="c")
         body.columnconfigure(1, weight=2, uniform="c")
         body.rowconfigure(0, weight=1)
@@ -180,9 +255,55 @@ class App:
         self._build_formats(rightc)
         self._build_output(rightc)
 
+    def _place_window(self, first=False, old_factor=None):
+        root = self.root
+        root.update_idletasks()
+        wx, wy, ww, wh = scaling.work_area(root)
+        deco_w, deco_h = scaling.decoration(root)
+        max_w, max_h = max(80, ww - deco_w), max(80, wh - deco_h)
+        # Never force a minimum larger than the work area: the body scrolls if content is taller.
+        root.minsize(min(px(640), max_w), min(px(400), max_h))
+        try:
+            root.maxsize(max_w, max_h)
+        except tk.TclError:
+            pass
+        if first:
+            w, h = max(min(px(1280), max_w), min(self.shell.winfo_reqwidth(), max_w)), \
+                   max(min(px(780), max_h), min(self.shell.winfo_reqheight(), max_h))
+            x, y = wx + (ww - w) // 2, wy + (wh - h) // 3
+            m = re.match(r"^(\d+)x(\d+)([+-]-?\d+)([+-]-?\d+)$", self.settings.window_geometry or "")
+            if self.settings.remember_window and m:
+                w, h = min(max_w, max(int(m[1]), min(px(640), max_w))), min(max_h, max(int(m[2]), min(px(400), max_h)))
+                x, y = int(m[3]), int(m[4])
+            scaling.clamp_window(root, width=w, height=h, x=x, y=y, grow=True)
+            if self.settings.remember_window and self.settings.window_zoomed:
+                try:
+                    root.state("zoomed")
+                except tk.TclError:
+                    pass
+        else:
+            ratio = (self.factor / old_factor) if old_factor else 1.0
+            w = min(max_w, int(round(root.winfo_width() * ratio)))
+            h = min(max_h, int(round(root.winfo_height() * ratio)))
+            scaling.clamp_window(root, width=w, height=h, grow=True)
+
+    def _build_footer_links(self, parent):
+        bar = tk.Frame(parent, bg=T.VOID)
+        bar.pack(side="bottom", fill="x", padx=px(22), pady=(0, px(8)))
+        tk.Label(bar, text=f"{APP_NAME} v{APP_VERSION}  ·  MIT", bg=T.VOID, fg=T.TEXT_MUTED, font=self.f_small).pack(side="left")
+        sep = lambda: tk.Label(bar, text="·", bg=T.VOID, fg=T.TEXT_MUTED, font=self.f_small).pack(side="left", padx=px(6))
+        sep()
+        Link(bar, "GitHub", URL_GITHUB, self.f_small).pack(side="left")
+        sep()
+        Link(bar, "overseer.ae", URL_OVERSEER, self.f_small).pack(side="left")
+        sep()
+        Link(bar, "Check for updates", "", self.f_small, command=self.check_updates_manual).pack(side="left")
+        self.update_lbl = Link(bar, "", "", self.f_small, command=self._open_release_page)
+        self.update_lbl.config(fg=T.GOLD)
+        self.update_lbl.pack(side="right")
+
     def _build_sources(self, parent):
-        px = self.px
-        p = Panel(parent, "Source masters  ·  read-only", self.f_head, px)
+        p = Panel(parent, "Source masters  ·  read-only", self.f_head)
         p.pack(fill="both", expand=True)
         self.count_lbl = self.label(p.head, "", font=self.f_small)
         self.count_lbl.pack(side="right")
@@ -194,7 +315,7 @@ class App:
         FlatButton(bar, "Clear", self.clear_tracks, kind="ghost", font=self.f_small).pack(side="left", padx=px(4))
         FlatButton(bar, "▼", lambda: self.move(1), kind="ghost", font=self.f_small, padx=10).pack(side="right")
         FlatButton(bar, "▲", lambda: self.move(-1), kind="ghost", font=self.f_small, padx=10).pack(side="right", padx=px(4))
-        wrap = tk.Frame(p.body, bg=T.VOID_RAISED, highlightthickness=1, highlightbackground=T.VOID_LINE)
+        wrap = tk.Frame(p.body, bg=T.VOID_RAISED, highlightthickness=hair(), highlightbackground=T.VOID_LINE)
         wrap.pack(fill="both", expand=True)
         cols = ("no", "title", "file", "len", "fmt")
         self.tree = ttk.Treeview(wrap, columns=cols, show="headings", selectmode="extended", height=4)
@@ -202,25 +323,21 @@ class App:
                                              ("file", "Source file", 190, "w", True), ("len", "Length", 62, "e", False),
                                              ("fmt", "Format", 104, "e", False)]:
             self.tree.heading(c, text=text, anchor=anchor)
-            self.tree.column(c, width=px(w), anchor=anchor, stretch=stretch)
+            self.tree.column(c, width=int(px(w) * max(1.0, self.settings.font_size / 9)), anchor=anchor, stretch=stretch)
         sb = ttk.Scrollbar(wrap, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.load_track_editor())
-        self.tree.tag_configure("odd", background="#0D2219")
+        self.tree.tag_configure("odd", background=T.ROW_ALT)
         self.empty_hint = tk.Label(wrap, text="Add WAV / FLAC / AIFF masters.  Originals are only read, never changed.",
                                    bg=T.VOID_RAISED, fg=T.TEXT_MUTED, font=self.f_small)
 
     def _build_track(self, parent):
-        px = self.px
-        p = Panel(parent, "Track details", self.f_head, px)
+        p = Panel(parent, "Track details", self.f_head)
         p.pack(fill="x", pady=(px(12), 0))
         b = p.body
         b.columnconfigure(1, weight=1)
-        self.t_src = tk.StringVar(value="Select a track")
-        self.t_title = tk.StringVar()
-        self.t_no = tk.StringVar()
         self.label(b, "Source").grid(row=0, column=0, sticky="w", pady=px(3))
         tk.Label(b, textvariable=self.t_src, bg=T.VOID_PANEL, fg=T.ICE, font=self.f_small, anchor="w").grid(
             row=0, column=1, columnspan=4, sticky="ew", padx=(px(10), 0))
@@ -232,70 +349,60 @@ class App:
         self.e_no.grid(row=1, column=3, sticky="w", padx=(px(8), px(14)))
         self.lyrics_btn = FlatButton(b, "Lyrics…", self.edit_lyrics, font=self.f_small)
         self.lyrics_btn.grid(row=1, column=4, sticky="e")
-        self.t_title.trace_add("write", lambda *a: self.apply_track_edits())
-        self.t_no.trace_add("write", lambda *a: self.apply_track_edits())
 
     def _build_log(self, parent):
-        px = self.px
-        p = Panel(parent, "Status log", self.f_head, px)
+        p = Panel(parent, "Status log", self.f_head)
         p.pack(fill="x", pady=(px(12), 0))
         self.log = tk.Text(p.body, height=5, bg=T.VOID, fg=T.TEXT_MUTED, font=self.f_mono, relief="flat",
-                           highlightthickness=1, highlightbackground=T.VOID_LINE, wrap="word", state="disabled",
+                           highlightthickness=hair(), highlightbackground=T.VOID_LINE, wrap="word", state="disabled",
                            padx=px(8), pady=px(6))
         self.log.pack(fill="x")
         for tag, color in (("ok", T.TEAL), ("warn", T.AMBER), ("err", T.ERROR), ("gold", T.GOLD), ("info", T.ICE)):
             self.log.tag_configure(tag, foreground=color)
+        self.log.configure(state="normal")
+        for text, tag in self.log_buffer:
+            self.log.insert("end", text + "\n", tag)
+        self.log.configure(state="disabled")
+        self.log.see("end")
 
     def _build_album(self, parent):
-        px = self.px
-        p = Panel(parent, "Album  ·  applies to every track", self.f_head, px)
+        p = Panel(parent, "Album  ·  applies to every track", self.f_head)
         p.pack(fill="x")
         b = p.body
         fields = tk.Frame(b, bg=T.VOID_PANEL)
         fields.pack(side="left", fill="both", expand=True)
         fields.columnconfigure(1, weight=1)
-        self.album_vars = {}
         for i, (key, label) in enumerate([("artist", "Artist"), ("album", "Album"), ("album_artist", "Album artist"),
                                           ("year", "Year"), ("genre", "Genre"), ("comment", "Comment")]):
-            v = tk.StringVar()
-            self.album_vars[key] = v
             self.label(fields, label).grid(row=i, column=0, sticky="w", pady=px(2))
-            self.entry(fields, v).grid(row=i, column=1, sticky="ew", padx=(px(10), px(14)), ipady=px(2))
+            self.entry(fields, self.album_vars[key]).grid(row=i, column=1, sticky="ew", padx=(px(10), px(14)), ipady=px(2))
         cov = tk.Frame(b, bg=T.VOID_PANEL)
         cov.pack(side="right", fill="y")
         size = px(124)
-        self.cover_canvas = tk.Canvas(cov, width=size, height=size, bg=T.VOID_RAISED, highlightthickness=1,
+        self.cover_canvas = tk.Canvas(cov, width=size, height=size, bg=T.VOID_RAISED, highlightthickness=hair(),
                                       highlightbackground=T.VOID_LINE)
         self.cover_canvas.pack()
-        self._cover_placeholder()
         btns = tk.Frame(cov, bg=T.VOID_PANEL)
         btns.pack(fill="x", pady=(px(6), 0))
         FlatButton(btns, "Cover art…", self.choose_cover, font=self.f_small, padx=10).pack(side="left")
         FlatButton(btns, "Clear", self.clear_cover, kind="ghost", font=self.f_small, padx=8).pack(side="right")
         self.cover_info = self.label(cov, "PNG or JPEG", font=self.f_small)
         self.cover_info.pack(pady=(px(4), 0))
-        self.cover_size = tk.StringVar(value="Original image")
         ttk.Combobox(cov, textvariable=self.cover_size, values=list(COVER_SIZES), state="readonly", width=18,
                      font=self.f_small).pack(pady=(px(4), 0))
 
     def _build_formats(self, parent):
-        px = self.px
-        p = Panel(parent, "Formats  ·  pick any, single or batch", self.f_head, px)
+        p = Panel(parent, "Formats  ·  pick any, single or batch", self.f_head)
         p.pack(fill="x", pady=(px(12), 0))
         b = p.body
-        self.preset_vars: dict[str, tk.BooleanVar] = {}
-        defaults = {"m4a_256", "mp3_320", "opus_160", "flac_8"}
         for r, (fam, presets) in enumerate(FAMILY_PRESETS.items()):
             self.label(b, fam, muted=False, font=self.f_btn).grid(row=r, column=0, sticky="w")
             chips = tk.Frame(b, bg=T.VOID_PANEL)
             chips.grid(row=r, column=1, sticky="w", padx=(px(14), 0), pady=px(3))
             for pr in presets:
-                v = tk.BooleanVar(value=pr.key in defaults)
-                self.preset_vars[pr.key] = v
-                Chip(chips, pr.label.replace(" kbps", "k"), v, font=self.f_small, on_change=self._update_summary).pack(
-                    side="left", padx=(0, px(6)))
+                Chip(chips, pr.label.replace(" kbps", "k"), self.preset_vars[pr.key], font=self.f_small,
+                     on_change=self._update_summary).pack(side="left", padx=(0, px(6)))
             if fam == "Opus":
-                self.opus_ext = tk.StringVar(value=".opus")
                 ttk.Combobox(chips, textvariable=self.opus_ext, values=[".opus", ".ogg"], state="readonly", width=6,
                              font=self.f_small).pack(side="left", padx=(px(6), 0))
         b.columnconfigure(1, weight=1)
@@ -303,57 +410,142 @@ class App:
             row=4, column=0, columnspan=2, sticky="w", pady=(px(6), 0))
         row = tk.Frame(b, bg=T.VOID_PANEL)
         row.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(px(6), 0))
-        self.force_sub = tk.BooleanVar(value=False)
         ttk.Checkbutton(row, text="Subfolders for one format too", variable=self.force_sub,
                         style="Void.TCheckbutton", command=self._update_summary).pack(side="left")
-        self.name_pattern = tk.StringVar(value=NAME_PATTERNS["nn_title"])
         ttk.Combobox(row, textvariable=self.name_pattern, values=list(NAME_PATTERNS.values()), state="readonly",
                      width=15, font=self.f_small).pack(side="right")
         self.label(row, "Filenames").pack(side="right", padx=(0, px(8)))
 
     def _build_output(self, parent):
-        px = self.px
-        p = Panel(parent, "Output folder  ·  originals are never overwritten", self.f_head, px)
+        p = Panel(parent, "Output folder  ·  originals are never overwritten", self.f_head)
         p.pack(fill="x", pady=(px(12), 0))
         row = tk.Frame(p.body, bg=T.VOID_PANEL)
         row.pack(fill="x")
-        self.out_var = tk.StringVar()
         self.entry(row, self.out_var).pack(side="left", fill="x", expand=True, ipady=px(4))
         FlatButton(row, "Browse…", self.choose_output, font=self.f_small).pack(side="left", padx=(px(8), 0))
         self.summary = self.label(p.body, "", font=self.f_small, anchor="w", justify="left")
         self.summary.pack(fill="x", pady=(px(6), 0))
-        self.out_var.trace_add("write", lambda *a: self._update_summary())
 
     def _build_actions(self, parent):
         """Full-width footer: status + progress on the left, actions on the right."""
-        px = self.px
         inner = tk.Frame(parent, bg=T.VOID)
-        inner.pack(side="bottom", fill="x", padx=px(22), pady=px(14))
-        tk.Frame(parent, bg=T.VOID_LINE, height=1).pack(side="bottom", fill="x", padx=px(22))
+        inner.pack(side="bottom", fill="x", padx=px(22), pady=(px(10), px(6)))
+        tk.Frame(parent, bg=T.VOID_LINE, height=hair()).pack(side="bottom", fill="x", padx=px(22))
         btns = tk.Frame(inner, bg=T.VOID)
         btns.pack(side="right")
         self.open_btn = FlatButton(btns, "Open output folder", self.open_output, font=self.f_btn, pady=10)
         self.open_btn.pack(side="left")
-        self.open_btn.set_enabled(False)
         self.cancel_btn = FlatButton(btns, "Cancel", self.cancel, kind="ghost", font=self.f_btn, pady=10)
         self.cancel_btn.pack(side="left", padx=px(8))
-        self.cancel_btn.set_enabled(False)
         self.convert_btn = FlatButton(btns, "CONVERT", self.start, kind="primary", font=self.f_cta, padx=34, pady=10)
         self.convert_btn.pack(side="left")
         prog = tk.Frame(inner, bg=T.VOID)
         prog.pack(side="left", fill="x", expand=True, padx=(0, px(24)))
         top = tk.Frame(prog, bg=T.VOID)
         top.pack(fill="x")
-        self.status_var = tk.StringVar(value="Ready")
         tk.Label(top, textvariable=self.status_var, bg=T.VOID, fg=T.TEXT_MUTED, font=self.f_small).pack(side="left")
-        self.pct_var = tk.StringVar(value="")
         tk.Label(top, textvariable=self.pct_var, bg=T.VOID, fg=T.CYAN, font=self.f_head).pack(side="right")
         self.progress = ttk.Progressbar(prog, style="Void.Horizontal.TProgressbar", maximum=1000)
         self.progress.pack(fill="x", pady=(px(6), 0))
 
+    # ------------------------------------------------------------------ settings, about, updates
+    def open_settings(self):
+        if getattr(self, "_settings_win", None) is not None:
+            try:
+                if self._settings_win.win.winfo_exists():
+                    self._settings_win.win.lift()
+                    return
+            except tk.TclError:
+                pass
+        self._settings_win = SettingsDialog(self)
+        return self._settings_win
+
+    def open_about(self):
+        return AboutDialog(self)
+
+    def apply_settings(self, new: Settings):
+        """Validate, persist, then re-skin: new theme, fonts, scale. The UI is rebuilt; nothing typed is lost."""
+        old_factor = self.factor
+        self.settings = new
+        new.save()
+        new.apply_theme()
+        self.factor = scaling.resolve(self.root, new.ui_scale)
+        scaling.apply_to_tk(self.root, self.factor)
+        self._fonts()
+        self._styles()
+        self.root.configure(bg=T.VOID)
+        self._build_shell()
+        self._place_window(first=False, old_factor=old_factor)
+        style_titlebar(self.root, T.is_dark(T.VOID))
+
+    def check_updates_manual(self):
+        self.check_updates(manual=True)
+
+    def check_updates(self, manual: bool):
+        if self._checking:
+            return
+        self._checking = True
+        if manual:
+            self.status_var.set("Checking GitHub for a newer version…")
+
+        def work():
+            self.events.put(("update_result", {"result": updates.check_latest(), "manual": manual}))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _open_release_page(self):
+        if self.update_result and self.update_result.update_available:
+            webbrowser.open(self.update_result.url)
+
+    def _paint_update_label(self):
+        r = self.update_result
+        text = f"Update available: {r.latest.lstrip('vV')}  ·  open release page" if r and r.update_available else ""
+        try:
+            self.update_lbl.config(text=text)
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _on_update_result(self, res: updates.UpdateResult, manual: bool):
+        self._checking = False
+        self.update_result = res
+        self._paint_update_label()
+        if self.status_var.get().startswith("Checking GitHub"):
+            self.status_var.set("Ready")
+        self.log_line(res.message, "gold" if res.update_available else ("warn" if res.status == updates.ERROR else "info"))
+        if not manual:
+            return
+        parent = self.root.grab_current() or self.root
+        if res.update_available:
+            if messagebox.askyesno("Update available", f"{res.message}\n\nOpen the release page in your browser?", parent=parent):
+                webbrowser.open(res.url)
+        elif res.status == updates.ERROR:
+            messagebox.showwarning("Check for updates", res.message, parent=parent)
+        else:
+            messagebox.showinfo("Check for updates", res.message, parent=parent)
+
+    def on_close(self):
+        if self.worker and self.worker.is_alive():
+            if not messagebox.askyesno("Conversion running", "A conversion is still running. Cancel it and quit?"):
+                return
+            self.cancel()
+        if self.settings.remember_window:
+            try:
+                zoomed = self.root.state() == "zoomed"
+                s = self.settings
+                s.window_zoomed = zoomed
+                if not zoomed:
+                    s.window_geometry = self.root.geometry()
+                s.save()
+            except tk.TclError:
+                pass
+        self.stop_timers()
+        self.root.destroy()
+
     # ------------------------------------------------------------------ ffmpeg
-    def refresh_ffmpeg(self):
+    def refresh_ffmpeg(self, log=True):
         self.ffmpeg = locate()
+        self._paint_ffmpeg(log)
+
+    def _paint_ffmpeg(self, log=False):
         if self.ffmpeg.ok:
             self.pill.show(f"ffmpeg ready · {self.ffmpeg.source}", True)
             self.locate_btn.set_kind("ghost")
@@ -362,7 +554,8 @@ class App:
             self.pill.show("ffmpeg missing", False)
             self.locate_btn.set_kind("warn")
             self.locate_btn.config(text="Locate ffmpeg.exe")
-            self.log_line(MISSING_HELP.replace("\n\n", " "), "warn")
+            if log:
+                self.log_line(MISSING_HELP.replace("\n\n", " "), "warn")
 
     def locate_ffmpeg(self):
         ft = [("ffmpeg", "ffmpeg.exe"), ("All files", "*.*")] if os.name == "nt" else [("All files", "*")]
@@ -435,6 +628,10 @@ class App:
         self.refresh_tree(select)
 
     def refresh_tree(self, select=None):
+        if not self._ui_ready:
+            return
+        if select is None:
+            select = getattr(self, "_keep_selection", None)
         self.tree.delete(*self.tree.get_children())
         for n, t in enumerate(self.tracks):
             fmt = f"{t.sample_rate / 1000:g}k · {t.bits}-bit" if t.sample_rate else "?"
@@ -449,7 +646,7 @@ class App:
         else:
             self.empty_hint.place(relx=0.5, rely=0.5, anchor="center")
             self.count_lbl.config(text="")
-        if select is not None and self.tracks:
+        if select is not None and self.tracks and 0 <= select < len(self.tracks):
             self.tree.selection_set(str(select))
         self.load_track_editor()
         self._update_summary()
@@ -460,6 +657,7 @@ class App:
 
     def load_track_editor(self):
         i, t = self.current_track()
+        self._keep_selection = i
         self._loading_track = True
         if t is None:
             self.t_src.set("Select one track to edit its title, number and lyrics")
@@ -478,7 +676,7 @@ class App:
         self.lyrics_btn.config(text=f"Lyrics · {lines} lines" if lines else "Lyrics…")
 
     def apply_track_edits(self):
-        if self._loading_track:
+        if self._loading_track or not self._ui_ready:
             return
         i, t = self.current_track()
         if t is None:
@@ -495,14 +693,14 @@ class App:
         if t is None:
             messagebox.showinfo("Lyrics", "Select one track first.")
             return
-        px = self.px
         dlg = tk.Toplevel(self.root, bg=T.VOID_PANEL)
         dlg.title(f"Lyrics · {t.title}")
         dlg.transient(self.root)
         dlg.geometry(f"{px(560)}x{px(520)}")
+        style_titlebar(dlg, T.is_dark(T.VOID))
         tk.Label(dlg, text=f"LYRICS  ·  {t.title}", bg=T.VOID_PANEL, fg=T.GOLD, font=self.f_head).pack(anchor="w", padx=px(16), pady=(px(14), px(6)))
         txt = tk.Text(dlg, bg=T.VOID_RAISED, fg=T.TEXT, insertbackground=T.CYAN, font=self.f_body, relief="flat",
-                      highlightthickness=1, highlightbackground=T.VOID_LINE, highlightcolor=T.TEAL, wrap="word",
+                      highlightthickness=hair(), highlightbackground=T.VOID_LINE, highlightcolor=T.TEAL, wrap="word",
                       padx=px(10), pady=px(8), undo=True)
         txt.pack(fill="both", expand=True, padx=px(16))
         txt.insert("1.0", t.lyrics)
@@ -520,15 +718,25 @@ class App:
         txt.focus_set()
 
     # ------------------------------------------------------------------ cover
-    def _cover_placeholder(self):
+    def _paint_cover(self):
         c = self.cover_canvas
         c.delete("all")
         s = int(c["width"])
-        c.create_rectangle(8, 8, s - 8, s - 8, outline=T.VOID_LINE, dash=(4, 4))
-        c.create_text(s // 2, s // 2, text="No cover art", fill=T.TEXT_MUTED, font=self.f_small)
+        if self._cover_pil is not None:
+            from PIL import Image, ImageTk
+            thumb = self._cover_pil.copy()                 # re-made at the current scale, so it stays sharp after a rescale
+            thumb.thumbnail((s - px(4), s - px(4)), Image.LANCZOS)
+            self.cover_img = ImageTk.PhotoImage(thumb)
+            c.create_image(s // 2, s // 2, image=self.cover_img)
+            self.cover_info.config(text=self.cover_info_text, fg=T.ICE)
+        else:
+            m = px(8)
+            c.create_rectangle(m, m, s - m, s - m, outline=T.VOID_LINE, dash=(4, 4))
+            c.create_text(s // 2, s // 2, text="No cover art", fill=T.TEXT_MUTED, font=self.f_small)
+            self.cover_info.config(text="PNG or JPEG", fg=T.TEXT_MUTED)
 
     def set_cover(self, path):
-        from PIL import Image, ImageTk
+        from PIL import Image
         try:
             img = Image.open(path)
             img.load()
@@ -538,16 +746,12 @@ class App:
             messagebox.showerror("Cover art", str(exc))
             return
         self.cover_path = path
-        s = int(self.cover_canvas["width"]) - 4
-        thumb = img.convert("RGB")
-        thumb.thumbnail((s, s), Image.LANCZOS)
-        self.cover_img = ImageTk.PhotoImage(thumb)
-        c = self.cover_canvas
-        c.delete("all")
-        c.create_image(int(c["width"]) // 2, int(c["height"]) // 2, image=self.cover_img)
+        self._cover_pil = img.convert("RGB")
+        self._cover_pil.thumbnail((900, 900), Image.LANCZOS)
         kb = os.path.getsize(path) / 1024
         size = f"{kb / 1024:.1f} MB" if kb > 1024 else f"{kb:.0f} KB"
-        self.cover_info.config(text=f"{img.format} · {img.size[0]}×{img.size[1]} · {size}", fg=T.ICE)
+        self.cover_info_text = f"{img.format} · {img.size[0]}×{img.size[1]} · {size}"
+        self._paint_cover()
 
     def choose_cover(self):
         path = filedialog.askopenfilename(title="Cover art (PNG or JPEG)", filetypes=[("Images", "*.png *.jpg *.jpeg")])
@@ -557,8 +761,9 @@ class App:
     def clear_cover(self):
         self.cover_path = ""
         self.cover_img = None
-        self._cover_placeholder()
-        self.cover_info.config(text="PNG or JPEG", fg=T.TEXT_MUTED)
+        self._cover_pil = None
+        self.cover_info_text = ""
+        self._paint_cover()
 
     # ------------------------------------------------------------------ output / summary
     def choose_output(self):
@@ -574,7 +779,7 @@ class App:
         return specs
 
     def _update_summary(self):
-        if not hasattr(self, "summary"):
+        if not self._ui_ready:
             return
         specs = self.selected_specs()
         fams = sorted({s.preset.family for s in specs}, key=["M4A", "MP3", "Opus", "FLAC"].index)
@@ -590,8 +795,12 @@ class App:
         v = {k: var.get().strip() for k, var in self.album_vars.items()}
         return AlbumMeta(cover_path=self.cover_path, cover_max_px=COVER_SIZES[self.cover_size.get()], **v)
 
+    @property
+    def running(self) -> bool:
+        return bool(self.worker and self.worker.is_alive())
+
     def start(self):
-        if self.worker and self.worker.is_alive():
+        if self.running:
             return
         if not self.ffmpeg.ok:
             messagebox.showwarning("ffmpeg missing", MISSING_HELP)
@@ -627,13 +836,11 @@ class App:
             return
         config.update(last_output_dir=out)
         self.last_out = out
-        self.progress["value"] = 0
-        self.convert_btn.set_enabled(False)
-        self.cancel_btn.set_enabled(True)
-        self.open_btn.set_enabled(False)
+        self._set_progress(0, "")
         self.status_var.set("Converting…")
         self.worker = threading.Thread(target=self._work, daemon=True)
         self.worker.start()
+        self._sync_buttons()
 
     def _work(self):
         try:
@@ -656,6 +863,11 @@ class App:
         else:
             subprocess.Popen(["xdg-open", self.last_out])
 
+    def _set_progress(self, value: float, pct_text: str):
+        self.progress_value = value
+        self.progress["value"] = value
+        self.pct_var.set(pct_text)
+
     def _poll(self):
         try:
             while True:
@@ -663,7 +875,13 @@ class App:
                 self._handle(kind, kw)
         except queue.Empty:
             pass
-        self.root.after(60, self._poll)
+        self._poll_id = self.root.after(60, self._poll)
+
+    def stop_timers(self):
+        try:
+            self.root.after_cancel(self._poll_id)
+        except (tk.TclError, AttributeError, ValueError):
+            pass
 
     def _handle(self, kind, kw):
         if kind == "start":
@@ -673,12 +891,11 @@ class App:
             j = kw["job"]
             self.status_var.set(f"[{kw['index'] + 1}/{self.total_jobs}] {j.track.title} → {j.spec.preset.family} {j.spec.preset.label}")
         elif kind == "progress":
-            self.progress["value"] = kw["overall"] * 1000
-            self.pct_var.set(f"{kw['overall'] * 100:.0f}%")
+            self._set_progress(kw["overall"] * 1000, f"{kw['overall'] * 100:.0f}%")
         elif kind == "job_done":
             j = kw["job"]
-            self.progress["value"] = (kw["index"] + 1) / self.total_jobs * 1000
-            self.pct_var.set(f"{(kw['index'] + 1) / self.total_jobs * 100:.0f}%")
+            frac = (kw["index"] + 1) / self.total_jobs
+            self._set_progress(frac * 1000, f"{frac * 100:.0f}%")
             size = os.path.getsize(j.final_path) / (1024 * 1024)
             self.log_line(f"✓ {os.path.relpath(j.final_path, self.last_out)}  ({size:.1f} MB, tagged)", "ok")
         elif kind == "job_error":
@@ -693,17 +910,32 @@ class App:
             self.status_var.set(msg)
             self.log_line(msg, "warn" if errs or kw["cancelled"] else "gold")
             self._idle()
+            if self.settings.open_output_when_done and done and not kw["cancelled"]:
+                self.open_output()
         elif kind == "fatal":
             self.log_line(f"Stopped: {kw['error']}", "err")
             self.status_var.set("Stopped")
             self._idle()
+        elif kind == "update_result":
+            self._on_update_result(kw["result"], kw["manual"])
+
+    def _sync_buttons(self):
+        running = self.running
+        self.convert_btn.set_enabled(not running)
+        self.cancel_btn.set_enabled(running)
+        self.open_btn.set_enabled(not running and bool(self.last_out and os.path.isdir(self.last_out)))
 
     def _idle(self):
+        # "finished" is queued by the worker just before its thread exits, so don't trust is_alive() here
         self.convert_btn.set_enabled(True)
         self.cancel_btn.set_enabled(False)
         self.open_btn.set_enabled(bool(self.last_out and os.path.isdir(self.last_out)))
 
     def log_line(self, text, tag=None):
+        self.log_buffer.append((text, tag))
+        del self.log_buffer[:-LOG_LIMIT]
+        if not self._ui_ready:
+            return
         self.log.configure(state="normal")
         self.log.insert("end", text + "\n", tag)
         self.log.see("end")
@@ -711,7 +943,7 @@ class App:
 
 
 def main():
-    enable_windows_dpi_awareness()
+    scaling.make_dpi_aware()        # must happen before the first Tk() so Windows doesn't bitmap-scale us
     root = tk.Tk()
     App(root)
     root.mainloop()
