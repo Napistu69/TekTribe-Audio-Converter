@@ -1,10 +1,10 @@
-# TekTribe Audio Converter & Tagger
+﻿# TekTribe Audio Converter & Tagger
 
 A local Windows app that turns WAV / FLAC / AIFF masters into light, fully tagged files for the web and for archives: **M4A, MP3, Opus and FLAC**, with cover art and lyrics embedded.
 
 ## Download
 
-**[Download TekTribeAudioConverter.exe](https://github.com/Napistu69/TekTribe-Audio-Converter/releases/latest/download/TekTribeAudioConverter.exe)** — latest Windows build (v1.1.1).
+**[Download TekTribeAudioConverter.exe](https://github.com/Napistu69/TekTribe-Audio-Converter/releases/latest/download/TekTribeAudioConverter.exe)** — latest Windows build (v1.1.2).
 
 Also on the **[Releases](https://github.com/Napistu69/TekTribe-Audio-Converter/releases)** page, with a `TekTribeAudioConverter.exe.sha256` file. Verify the download:
 
