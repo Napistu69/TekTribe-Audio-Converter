@@ -57,7 +57,9 @@ def test_settings_show_ffmpeg_and_updates_off(make_window, ffmpeg):
     win.open_settings("ffmpeg")
     pump(0.05)
     text = win.ffmpeg_label.text()
-    assert ffmpeg in text and ("GPL" if win.ff.gpl else "LGPL") in text
+    # Windows paths ignore case (PATH lookup can return "ffmpeg.EXE"), so compare them normalised.
+    assert os.path.normcase(ffmpeg) in os.path.normcase(text)
+    assert ("GPL" if win.ff.gpl else "LGPL") in text
     assert win.settings.check_updates_on_start is False
     win.open_settings("updates")
     pump(0.05)
