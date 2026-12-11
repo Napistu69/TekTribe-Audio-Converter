@@ -2,7 +2,7 @@
 
 All notable changes to TekShift are listed here. Versions follow semantic versioning.
 
-## [2.0.0] - Unreleased
+## [2.0.0] - 2026-12-11
 
 TekTribe Audio Converter & Tagger becomes **TekShift**, now converting audio **and** video.
 
