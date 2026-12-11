@@ -48,11 +48,11 @@ AUDIO_PRESETS: dict[str, AudioPreset] = {p.key: p for p in [
     AudioPreset("opus_160", "Opus", "160 kbps", "160k", ("-c:a", "libopus", "-b:a", "160k", "-vbr", "on"), (".opus", ".ogg"), 160_000),
     AudioPreset("opus_192", "Opus", "192 kbps", "192k", ("-c:a", "libopus", "-b:a", "192k", "-vbr", "on"), (".opus", ".ogg"), 192_000),
     # OGG Vorbis (BSD).
-    AudioPreset("ogg_q5", "OGG", "Vorbis quality 5 (~160 kbps)", "q5", ("-c:a", "libvorbis", "-q:a", "5"), (".ogg",)),
-    AudioPreset("ogg_q7", "OGG", "Vorbis quality 7 (~224 kbps)", "q7", ("-c:a", "libvorbis", "-q:a", "7"), (".ogg",)),
+    AudioPreset("ogg_q5", "OGG", "Quality 5 (~160 kbps)", "q5", ("-c:a", "libvorbis", "-q:a", "5"), (".ogg",)),
+    AudioPreset("ogg_q7", "OGG", "Quality 7 (~224 kbps)", "q7", ("-c:a", "libvorbis", "-q:a", "7"), (".ogg",)),
     # Lossless.
-    AudioPreset("flac_8", "FLAC", "Lossless (level 8)", "L8", ("-c:a", "flac", "-compression_level", "8"), (".flac",)),
-    AudioPreset("flac_5", "FLAC", "Lossless (level 5, faster)", "L5", ("-c:a", "flac", "-compression_level", "5"), (".flac",)),
+    AudioPreset("flac_8", "FLAC", "Level 8 (smallest)", "L8", ("-c:a", "flac", "-compression_level", "8"), (".flac",)),
+    AudioPreset("flac_5", "FLAC", "Level 5 (faster)", "L5", ("-c:a", "flac", "-compression_level", "5"), (".flac",)),
     AudioPreset("alac", "ALAC", "Apple Lossless", "ALAC", ("-c:a", "alac"), (".m4a",)),
     AudioPreset("wav", "WAV", "WAV (PCM)", "PCM", ("-c:a", "pcm_s16le"), (".wav",)),
 ]}
@@ -70,7 +70,23 @@ BIT_DEPTHS = (0, 16, 24)                       # lossless only; 0 = keep (16 for
 LOUDNESS = {"off": None, "streaming": (-14.0, -1.0, 11.0), "podcast": (-16.0, -1.5, 11.0),
             "ebu": (-23.0, -1.0, 15.0)}       # name -> (integrated LUFS, true peak dBTP, loudness range)
 LOUDNESS_LABELS = {"off": "Off", "streaming": "Streaming (-14 LUFS)", "podcast": "Podcast (-16 LUFS)",
-                   "ebu": "Broadcast EBU R128 (-23 LUFS)"}
+                   "ebu": "Broadcast (-23 LUFS)"}
+
+# What a drop-down shows when the window is too narrow for the full words (very large text, small window).
+SHORT_LABELS = {
+    "AAC 320 kbps": "320k", "AAC 256 kbps": "256k", "AAC 192 kbps": "192k", "AAC 128 kbps": "128k",
+    "320 kbps CBR": "320k", "V0 VBR (~245 kbps)": "V0", "V2 VBR (~190 kbps)": "V2", "192 kbps CBR": "192k",
+    "128 kbps CBR": "128k", "96 kbps": "96k", "128 kbps": "128k", "160 kbps": "160k", "192 kbps": "192k",
+    "Quality 5 (~160 kbps)": "Q5", "Quality 7 (~224 kbps)": "Q7", "Level 8 (smallest)": "Level 8",
+    "Level 5 (faster)": "Level 5",
+    "General MP4 1080p": "MP4 1080p", "General MP4 720p": "MP4 720p", "Web / Share": "Web", "WebM (VP9 + Opus)": "WebM",
+    "MKV AV1 (SVT-AV1)": "MKV AV1", "Discord 20 MB": "Discord 20", "Discord 8 MB (old)": "Discord 8",
+    "Rewrap to MP4": "Rewrap MP4", "Rewrap to MKV": "Rewrap MKV", "Extract audio": "Audio only",
+    "Automatic (bundled first)": "Automatic", "A GPL one I added": "My GPL", "One I picked": "Picked",
+    "Graphics card first": "GPU first", "When more than one format": "Auto", "Keep original": "Keep",
+    "Shrink to 1400 px": "1400 px", "Shrink to 1000 px": "1000 px", "Shrink to 600 px": "600 px",
+    "Streaming (-14 LUFS)": "-14 LUFS", "Podcast (-16 LUFS)": "-16 LUFS", "Broadcast (-23 LUFS)": "-23 LUFS",
+}
 
 
 @dataclass(frozen=True)
@@ -123,13 +139,13 @@ VIDEO_PRESETS: dict[str, VideoPreset] = {p.key: p for p in [
                 codec="av1", audio_kbps=160),
     VideoPreset("discord_20", "Discord 20 MB", "Fits Discord's free upload limit (20 MB since August 2026).", "mp4",
                 max_short_side=1080, target_mb=20, audio_kbps=96, suffix="Discord 20MB"),
-    VideoPreset("discord_8", "Discord 8 MB (legacy)", "The old 8 MB limit, for older servers and bots.", "mp4",
+    VideoPreset("discord_8", "Discord 8 MB (old)", "The old 8 MB limit, for older servers and bots.", "mp4",
                 max_short_side=720, target_mb=8, audio_kbps=64, suffix="Discord 8MB"),
-    VideoPreset("remux_mp4", "Rewrap to MP4 (no re-encode)", "Changes the container only. Instant, no quality loss.",
+    VideoPreset("remux_mp4", "Rewrap to MP4", "Changes the container only. Instant, no quality loss.",
                 "mp4", kind="remux"),
-    VideoPreset("remux_mkv", "Rewrap to MKV (no re-encode)", "Keeps every track. Instant, no quality loss.",
+    VideoPreset("remux_mkv", "Rewrap to MKV", "Keeps every track. Instant, no quality loss.",
                 "mkv", kind="remux"),
-    VideoPreset("extract_audio", "Extract audio (no re-encode)", "Saves the soundtrack as it is. Use Audio mode to "
+    VideoPreset("extract_audio", "Extract audio", "Saves the soundtrack as it is. Use Audio mode to "
                 "convert it to MP3, FLAC and so on.", "audio", kind="extract"),
 ]}
 

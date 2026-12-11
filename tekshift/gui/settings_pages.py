@@ -5,18 +5,18 @@ from ..engine import NAME_PATTERNS
 from .pages import bar_button
 from .parts import breakable, flow_box
 from .theme.layout import px
+from .parts import fit_combo
 from .theme.settings_kit import APPEARANCE, Section, SettingRow, combo, section
 from .theme.widgets import ToggleSwitch, label
 
 SUBFOLDER_LABELS = {"auto": "When more than one format", "always": "Always", "never": "Never"}
-VARIANT_LABELS = {"auto": "Automatic (bundled, then PATH)", "gpl": "A GPL ffmpeg I added", "custom": "One I picked"}
-HARDWARE_LABELS = {"auto": "Use the graphics card when it works", "cpu": "CPU only"}
+VARIANT_LABELS = {"auto": "Automatic (bundled first)", "gpl": "A GPL one I added", "custom": "One I picked"}
+HARDWARE_LABELS = {"auto": "Graphics card first", "cpu": "CPU only"}
 
 
 def _pick(mapping: dict, current, name: str, cb):
     keys = list(mapping)
-    c = combo([mapping[k] for k in keys], keys.index(current) if current in keys else 0)
-    c.setAccessibleName(name)
+    c = fit_combo([mapping[k] for k in keys], keys.index(current) if current in keys else 0, name)
     c.currentIndexChanged.connect(lambda i: cb(keys[i]))
     return c
 
@@ -81,7 +81,7 @@ def sections(win) -> list[Section]:
                        "GitHub; nothing about you or your files is sent.",
                        _switch(s.check_updates_on_start, "Check at start",
                                lambda on: win.update_setting(check_updates_on_start=on))),
-            SettingRow("Check now", "", bar_button("Check for updates", "retry", None,
+            SettingRow("Check now", "", bar_button("Check updates", "retry", None,
                                                     lambda: win.check_updates(manual=True))),
             win.w_update_status,
         ])

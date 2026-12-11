@@ -17,7 +17,7 @@ from ..media import fmt_duration, fmt_size
 from ..presets import (AUDIO_FAMILIES, FAMILY_LABELS, FAMILY_PRESETS, LOUDNESS_LABELS, QUALITIES, QUALITY_LABELS,
                        VIDEO_PRESETS)
 from ..tagger import COVER_SIZES
-from .parts import LabeledToggle, breakable, flow_box, labelled
+from .parts import LabeledToggle, breakable, breakable_name, fit_combo, flow_box, labelled
 from .theme.brand import AppLogo, SplitTitle
 from .theme.flowlayout import FlowLayout
 from .theme.layout import SideBySide, header, pad, px, scroll_page
@@ -31,7 +31,7 @@ STATUS_CHIP = {QUEUED: "dim", RUNNING: "accent", DONE: "accent", ERROR: "danger"
 RATE_LABELS = {0: "Keep", 44100: "44.1 kHz", 48000: "48 kHz", 96000: "96 kHz"}
 CHANNEL_LABELS = {0: "Keep", 2: "Stereo", 1: "Mono"}
 DEPTH_LABELS = {0: "Keep", 16: "16-bit", 24: "24-bit"}
-TAG_LABELS = (("album", "Album tags"), ("keep", "Keep original tags"), ("strip", "No tags"))
+TAG_LABELS = (("album", "Album"), ("keep", "Keep"), ("strip", "None"))
 
 
 def title_widget(role: str | None = None) -> SplitTitle:
@@ -71,8 +71,7 @@ def clear_layout(box) -> None:
 
 def _combo_from(mapping: dict, current, name: str, on_change) -> QWidget:
     keys = list(mapping)
-    c = combo([mapping[k] for k in keys], keys.index(current) if current in keys else 0)
-    c.setAccessibleName(name)
+    c = fit_combo([mapping[k] for k in keys], keys.index(current) if current in keys else 0, name)
     c.currentIndexChanged.connect(lambda i: on_change(keys[i]))
     return c
 
@@ -131,18 +130,20 @@ class FileRow(GlassPanel):
         h.setContentsMargins(pad(14), pad(8), pad(10), pad(8))
         h.setSpacing(px(10))
         kind = {"audio": "Audio", "video": "Video"}.get(item.kind, "?")
-        h.addWidget(label(kind, chip="dim" if item.kind == "audio" else "accent"), 0, Qt.AlignVCenter)
         col = QVBoxLayout()
         col.setSpacing(1)
-        name = label(item.filename, "title", wrap=True)
+        name = label(breakable_name(item.filename), "title", wrap=True)
         name.setToolTip(item.source)
         col.addWidget(name)
         bits = [b for b in (fmt_duration(item.duration) if item.duration else "", item.summary(),
                             fmt_size(item.size) if item.size else "") if b]
+        meta, mf = flow_box(px(8))                   # the kind chip sits on the detail line, so it never adds width
+        mf.addWidget(label(kind, chip="dim" if item.kind == "audio" else "accent"))
         sub = label(item.error or " · ".join(bits), "caption", wrap=True)
         if item.error:
             sub.setProperty("role", "accent")
-        col.addWidget(sub)
+        mf.addWidget(sub)
+        col.addWidget(meta)
         h.addLayout(col, 1)
         rm = icon_only("close", "Remove from the list")
         rm.setAccessibleName(f"Remove {item.filename}")
@@ -164,7 +165,7 @@ class JobRow(GlassPanel):
         top.setSpacing(px(10))
         self.chip = label("", chip="dim")
         top.addWidget(self.chip, 0, Qt.AlignVCenter)
-        self.name = label(os.path.basename(job.final_path or job.target), "title", wrap=True)
+        self.name = label("", "title", wrap=True)
         top.addWidget(self.name, 1)
         self.open_btn = icon_only("folder", "Show in folder")
         self.open_btn.setAccessibleName("Show in folder")
@@ -188,7 +189,8 @@ class JobRow(GlassPanel):
         self.chip.setProperty("chip", STATUS_CHIP.get(j.status, "dim"))
         self.chip.style().unpolish(self.chip)
         self.chip.style().polish(self.chip)
-        self.name.setText(os.path.basename(j.final_path or j.target) if j.status != SKIPPED else j.item.filename)
+        self.name.setText(breakable_name(os.path.basename(j.final_path or j.target) if j.status != SKIPPED
+                                         else j.item.filename))
         bits = [j.label if j.status != SKIPPED else "", f"from {j.item.filename}" if j.status != SKIPPED else ""]
         if j.status == RUNNING:
             if j.stage:
@@ -278,8 +280,7 @@ class ConvertPage(QWidget):
             bv.addWidget(t)
             if len(presets) > 1:
                 keys = [p.key for p in presets]
-                cb = combo([p.label for p in presets], keys.index(chosen) if chosen in keys else 0)
-                cb.setAccessibleName(f"{fam} quality")
+                cb = fit_combo([p.label for p in presets], keys.index(chosen) if chosen in keys else 0, f"{fam} quality")
                 cb.currentIndexChanged.connect(lambda i, f=fam, k=keys: win.pick_family_preset(f, k[i]))
                 bv.addWidget(cb)
             if fam == "Opus":
@@ -314,8 +315,7 @@ class ConvertPage(QWidget):
         vp = VIDEO_PRESETS[s.video_preset]
         c, v = card("Video preset", vp.hint)
         keys = list(VIDEO_PRESETS)
-        pc = combo([VIDEO_PRESETS[k].label for k in keys], keys.index(s.video_preset))
-        pc.setAccessibleName("Video preset")
+        pc = fit_combo([VIDEO_PRESETS[k].label for k in keys], keys.index(s.video_preset), "Video preset")
         pc.currentIndexChanged.connect(lambda i: win.update_setting(rebuild=True, video_preset=keys[i]))
         v.addWidget(pc)
         row, f = flow_box(px(14))
@@ -325,11 +325,12 @@ class ConvertPage(QWidget):
             q.changed.connect(lambda k: win.update_setting(video_quality=k))
             f.addWidget(labelled("Quality", q))
         if vp.kind == "encode":
-            hw = LabeledToggle("Use the graphics card when it works", s.hardware == "auto",
+            hw = LabeledToggle("Use the graphics card", s.hardware == "auto",
                                "Faster on NVIDIA, Intel and AMD graphics. Falls back to the CPU on its own.")
             hw.toggled.connect(lambda on: win.update_setting(hardware="auto" if on else "cpu"))
             f.addWidget(hw)
-        strip = LabeledToggle("Remove metadata (titles, dates, location)", s.strip_metadata)
+        strip = LabeledToggle("Remove metadata", s.strip_metadata,
+                              "Takes out titles, dates and location before sharing.")
         strip.toggled.connect(lambda on: win.update_setting(strip_metadata=on))
         f.addWidget(strip)
         v.addWidget(row)
@@ -410,7 +411,7 @@ class AlbumPage(QWidget):
         for key, name in self.FIELDS:
             e = field(getattr(win.album, key))
             e.setAccessibleName(name)
-            e.setMinimumWidth(px(220))
+            e.setMinimumWidth(pad(220))       # pad: grows less than text, so big text stacks the boxes
             e.textChanged.connect(lambda t, k=key: setattr(win.album, k, t.strip()))
             self.edits[key] = e
             box = QWidget()
@@ -424,14 +425,13 @@ class AlbumPage(QWidget):
         root.addWidget(c)
         # cover
         c, v = card("Cover art", "PNG or JPEG. Goes into MP3, M4A, ALAC, FLAC, Opus and OGG (not WAV).")
-        side = QHBoxLayout()
-        side.setSpacing(px(14))
         self.thumb = label("")
-        self.thumb.setFixedSize(px(96), px(96))
+        self.thumb.setFixedSize(pad(96), pad(96))
         self.thumb.setAlignment(Qt.AlignCenter)
         self.thumb.setProperty("chip", "dim")
-        side.addWidget(self.thumb, 0, Qt.AlignTop)
-        col = QVBoxLayout()
+        col_holder = QWidget()
+        col = QVBoxLayout(col_holder)
+        col.setContentsMargins(0, 0, 0, 0)
         self.cover_label = label("", "caption", wrap=True)
         col.addWidget(self.cover_label)
         row, f = flow_box(px(8))
@@ -441,14 +441,13 @@ class AlbumPage(QWidget):
         f.addWidget(_combo_from(size_map, win.settings.cover_max_px, "Cover size",
                                 lambda k: win.update_setting(cover_max_px=k)))
         col.addWidget(row)
-        side.addLayout(col, 1)
-        v.addLayout(side)
+        v.addWidget(SideBySide(self.thumb, col_holder, min_main=260, spacing=14))
         root.addWidget(c)
         # tracks
         c, v = card("Tracks", "Order here is the track order. Video files give their sound.")
         row, f = flow_box(px(8))
-        f.addWidget(bar_button("Number tracks 1…N", "queue", None, win.number_tracks))
-        f.addWidget(bar_button("Titles from file names", "retry", "flat", win.titles_from_names))
+        f.addWidget(bar_button("Number 1…N", "queue", None, win.number_tracks))
+        f.addWidget(bar_button("Use file names", "retry", "flat", win.titles_from_names))
         v.addWidget(row)
         self.tracks = QVBoxLayout()
         self.tracks.setSpacing(px(6))
@@ -487,11 +486,11 @@ class TrackRow(GlassPanel):
         v.setContentsMargins(pad(12), pad(8), pad(10), pad(8))
         v.setSpacing(px(4))
         top = QHBoxLayout()
-        top.setSpacing(px(8))
+        top.setSpacing(pad(8))
         no = field(str(item.track_no or ""))
         no.setValidator(QIntValidator(0, 999))
-        no.setMaximumWidth(px(64))
-        no.setMinimumWidth(px(48))
+        no.setMaximumWidth(pad(64))
+        no.setMinimumWidth(pad(48))
         no.setAccessibleName(f"Track number for {item.filename}")
         no.textChanged.connect(lambda t: setattr(item, "track_no", int(t) if t.isdigit() else 0))
         top.addWidget(no)
@@ -511,7 +510,7 @@ class TrackRow(GlassPanel):
         top.addWidget(down)
         v.addLayout(top)
         meta = FlowLayout(spacing=px(10))
-        meta.addWidget(label(item.filename, "caption"))
+        meta.addWidget(label(breakable_name(item.filename), "caption", wrap=True))
         lyr = bar_button("Lyrics…" if not item.lyrics else "Lyrics ✓", None, "flat")
         meta.addWidget(lyr)
         holder = QWidget()
@@ -609,8 +608,8 @@ class AboutPage(QWidget):
         for name, lic, why in self.BUILT_ON:
             r = FlowLayout(spacing=px(14))
             r.setContentsMargins(0, px(7), 0, px(7))
-            r.addWidget(label(name, "title"))
-            r.addWidget(label(why, "caption"))
+            r.addWidget(label(name, "title", wrap=True))
+            r.addWidget(label(why, "caption", wrap=True))
             r.addWidget(label(lic, chip="accent"))
             holder = QWidget()
             holder.setLayout(r)
@@ -621,9 +620,10 @@ class AboutPage(QWidget):
                           "on in Settings. ffmpeg is only allowed to open local files.", "faint", wrap=True))
         v.addSpacing(px(12))
         row = FlowLayout(spacing=10)
+        row.setContentsMargins(0, 0, 0, 0)
         self.gh = bar_button("GitHub", "link", "primary", lambda: win.open_url(win.URL_GITHUB))
         self.ov = bar_button("overseer.ae", "link", None, lambda: win.open_url(win.URL_OVERSEER))
-        self.up = bar_button("Check for updates", "retry", None, lambda: win.check_updates(manual=True))
+        self.up = bar_button("Check updates", "retry", None, lambda: win.check_updates(manual=True))
         self.copy = bar_button("Copy details", "paste", None, win.copy_details)
         for b in (self.gh, self.ov, self.up, self.copy):
             row.addWidget(b)

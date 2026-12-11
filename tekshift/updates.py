@@ -1,6 +1,6 @@
 """Update check. This is the ONLY network code in the app.
 
-It runs only when you click "Check for updates" (or switch the startup check on in Settings). It does one
+It runs only when you click "Check updates" (or switch the startup check on in Settings). It does one
 HTTPS GET to the public GitHub releases API, sends no data about you or your files, and never downloads or
 installs anything: it just tells you a newer version exists and offers to open the release page in your browser.
 """

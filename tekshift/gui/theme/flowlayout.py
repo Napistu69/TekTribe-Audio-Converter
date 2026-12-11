@@ -64,6 +64,10 @@ class FlowLayout(QLayout):
         gap = self.spacing()
         for item in self._items:
             hint = item.sizeHint()
+            # never wider than the row (an item that can shrink, like a combo with a short label, does so)
+            w = max(min(hint.width(), area.width()), item.minimumSize().width())
+            h = item.heightForWidth(w) if item.hasHeightForWidth() and w != hint.width() else hint.height()
+            hint = QSize(w, max(h, hint.height()) if h < 0 else h)
             next_x = x + hint.width() + gap
             if next_x - gap > area.right() + 1 and line_h > 0:
                 x = area.x()

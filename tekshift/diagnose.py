@@ -86,7 +86,7 @@ def report() -> dict:
         "config_path": config.config_path(), "migrated_from": s.migrated_from,
         "ffmpeg": {"path": info.path, "source": info.source, "version": info.version, "licence": info.licence},
         "gpl_python_modules": [m for m in ("mutagen", "mediafile", "taglib") if importlib.util.find_spec(m)],
-        "network": "none unless you click Check for updates (or switch the start-up check on)",
+        "network": "none unless you click Check updates (or switch the start-up check on)",
     }
     if info.ok:
         enc = ff.list_encoders(info.path)
