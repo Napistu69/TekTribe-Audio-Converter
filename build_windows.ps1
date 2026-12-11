@@ -1,89 +1,85 @@
 <#
-  Build TekTribeAudioConverter.exe natively on Windows with PyInstaller.
+TekShift Windows build: the same steps as .github/workflows/build-windows.yml, for running on your own PC.
 
-  Usage (from the folder holding this script):
-    powershell -ExecutionPolicy Bypass -File .\build_windows.ps1
-    powershell -ExecutionPolicy Bypass -File .\build_windows.ps1 -FfmpegExe "C:\Tools\ffmpeg\bin\ffmpeg.exe" -FfmpegMode beside
-    powershell -ExecutionPolicy Bypass -File .\build_windows.ps1 -FfmpegExe "C:\Tools\ffmpeg\bin\ffmpeg.exe" -FfmpegMode inside
+Run from the project folder in PowerShell:
+    powershell -ExecutionPolicy Bypass -File build_windows.ps1
+Options:
+    -SkipTests     build without running the tests (faster; not what CI does)
+    -Python <cmd>  Python 3.12 to use: a full path to python.exe, or a launcher command (default "py -3.12")
 
-  Safety:
-    * Copies the source into -BuildRoot\src and builds there. Nothing is written back to the source folder.
-    * Refuses to run if the source or build root is inside C:\TekTribe or a Proton Drive folder.
-    * Needs internet only for "pip install" (mutagen, Pillow, PyInstaller). The finished .exe makes no network calls.
+Downloads (all pinned or checksum-checked):
+    * Python packages from PyPI into .venv-build\ (PySide6-Essentials, Pillow, PyInstaller, pytest)
+    * the LGPL ffmpeg, pinned BtbN build, SHA-256 checked (~83 MB)   -> vendor\ffmpeg\
+Makes: dist\TekShift\TekShift.exe (with LICENSE and NOTICE beside it), dist\TekShift-<version>-win64.zip and
+its .sha256 file. Touches nothing outside this folder except pip's download cache. It refuses to run inside
+C:\TekTribe or a Proton Drive folder, so a build never writes into your release or synced folders.
 #>
 param(
-  [string]$BuildRoot = (Join-Path $env:USERPROFILE "TekTribeTools\build"),
-  [string]$FfmpegExe = "",
-  [ValidateSet("none", "beside", "inside")][string]$FfmpegMode = "none",
-  [string]$Python = "py",
-  [switch]$RunTests
+    [switch]$SkipTests,
+    [string]$Python = "py -3.12"
 )
 $ErrorActionPreference = "Stop"
-$Src = $PSScriptRoot
-
-function Assert-NotProtected([string]$Path, [string]$What) {
-  $full = [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
-  if ($full -like "C:\TekTribe" -or $full -like "C:\TekTribe\*" -or $full -match "(?i)proton ?drive") {
-    throw "$What is inside C:\TekTribe or Proton Drive ($full). Move it to e.g. $env:USERPROFILE\TekTribeTools and rerun."
-  }
+Set-Location $PSScriptRoot
+$here = (Get-Location).Path
+if ($here -like "C:\TekTribe*" -or $here -match "Proton ?Drive") {
+    throw "Build from a working copy, not from $here (C:\TekTribe and Proton Drive are never written to by a build)."
 }
-Assert-NotProtected $Src "Source folder"
-Assert-NotProtected $BuildRoot "Build root"
-if ($FfmpegMode -ne "none" -and -not (Test-Path -LiteralPath $FfmpegExe -PathType Leaf)) {
-  throw "-FfmpegMode $FfmpegMode needs -FfmpegExe pointing at ffmpeg.exe"
+function Step($t) { Write-Host "`n== $t ==" -ForegroundColor DarkYellow }
+function Run($cmd) {
+    # Windows PowerShell 5.1 treats any stderr text as an error under Stop; judge by the exit code instead.
+    Write-Host "> $cmd"
+    $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    try { Invoke-Expression $cmd } finally { $ErrorActionPreference = $prev }
+    if ($LASTEXITCODE -ne 0) { throw "Failed (exit $LASTEXITCODE): $cmd" }
 }
-
-Write-Host "== TekTribe Audio Converter build ==" -ForegroundColor Yellow
-Write-Host "Source:     $Src"
-Write-Host "Build root: $BuildRoot"
-Write-Host "ffmpeg:     $FfmpegMode $FfmpegExe"
-
-$Work = Join-Path $BuildRoot "src"
-$Venv = Join-Path $BuildRoot "venv"
-$Dist = Join-Path $BuildRoot "dist"
-New-Item -ItemType Directory -Force -Path $BuildRoot | Out-Null
-if (Test-Path $Work) { Remove-Item -Recurse -Force $Work }   # only our own copy under BuildRoot
-New-Item -ItemType Directory -Force -Path $Work | Out-Null
-foreach ($item in @("app.py", "tektribe_converter", "assets", "tests", "tools", "tektribe_audio_converter.spec",
-                    "requirements.txt", "requirements-build.txt")) {
-  Copy-Item -Recurse -Force (Join-Path $Src $item) $Work
+function PythonCmd($spec) {
+    if (Test-Path -LiteralPath $spec) { return "& '$((Resolve-Path -LiteralPath $spec).Path)'" }
+    return $spec
 }
 
-if (-not (Test-Path (Join-Path $Venv "Scripts\python.exe"))) {
-  if ($Python -eq "py") { & py -3 -m venv $Venv } else { & $Python -m venv $Venv }
-  if ($LASTEXITCODE -ne 0) { throw "Could not create a venv. Install Python 3.12+ from python.org (tick 'tcl/tk')." }
+Step "1/7  Python virtual environment (.venv-build)"
+if (!(Test-Path .venv-build\Scripts\python.exe)) { Run "$(PythonCmd $Python) -m venv .venv-build" }
+$ver = & .venv-build\Scripts\python.exe -c "import sys; print('%d.%d' % sys.version_info[:2])"
+if ($ver -ne "3.12") { throw "Need Python 3.12 (found $ver). Delete .venv-build and run again with -Python <path to python 3.12>." }
+$py = (Resolve-Path .venv-build\Scripts\python.exe).Path
+Run "& '$py' -m pip install --upgrade pip"
+Run "& '$py' -m pip install -r requirements-build.txt"
+$mut = & $py -c "import importlib.util; print(bool(importlib.util.find_spec('mutagen')))"
+if ($mut -ne "False") { throw "mutagen (GPL) is installed in .venv-build; TekShift must not ship it. Delete .venv-build." }
+
+Step "2/7  Pinned LGPL ffmpeg (SHA-256 checked)"
+if (!(Test-Path vendor\ffmpeg\bin\ffmpeg.exe)) { Run "& '$py' tools\fetch_ffmpeg.py" }
+else { Get-Content vendor\ffmpeg\SOURCE.txt }
+
+if (-not $SkipTests) {
+    Step "3/7  Tests (offscreen, real conversions with the bundled ffmpeg)"
+    $env:QT_QPA_PLATFORM = "offscreen"
+    $env:TEKSHIFT_TEST_FFMPEG = (Resolve-Path vendor\ffmpeg\bin\ffmpeg.exe).Path
+    Run "& '$py' -m pytest -q"
+    Remove-Item Env:QT_QPA_PLATFORM, Env:TEKSHIFT_TEST_FFMPEG
+} else { Step "3/7  Tests skipped (-SkipTests)" }
+
+Step "4/7  PyInstaller one-folder build"
+Run "& '$py' -m PyInstaller tekshift.spec --noconfirm"
+
+Step "5/7  Check and smoke-test the built program"
+$app = "dist\TekShift"
+if (!(Test-Path "$app\_internal\ffmpeg\bin\ffmpeg.exe")) { throw "ffmpeg not bundled" }
+if (Get-ChildItem -Recurse $app -Filter "mutagen*") { throw "mutagen (GPL) must not be bundled" }
+foreach ($f in "opengl32sw.dll", "qtuiotouchplugin.dll", "Qt6Network.dll") {
+    if (Get-ChildItem -Recurse $app -Filter $f) { throw "$f should have been left out" }
 }
-$Py = Join-Path $Venv "Scripts\python.exe"
-& $Py -c "import tkinter" ; if ($LASTEXITCODE -ne 0) { throw "This Python has no tkinter. Reinstall from python.org with tcl/tk enabled." }
-& $Py -m pip install --upgrade pip | Out-Null
-& $Py -m pip install -r (Join-Path $Work "requirements-build.txt")
-if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
+Copy-Item LICENSE, NOTICE $app -Force
+$p = Start-Process -FilePath "$app\TekShift.exe" -ArgumentList "--diagnose", "$env:TEMP\tekshift-diagnose.json" -Wait -PassThru
+if ($p.ExitCode -ne 0) { throw "Self-check failed (exit $($p.ExitCode)); see $env:TEMP\tekshift-diagnose.json" }
+Write-Host "Self-check passed"
 
-if ($RunTests) {
-  Push-Location $Work
-  & $Py tests\test_converter.py
-  $code = $LASTEXITCODE
-  Pop-Location
-  if ($code -ne 0) { throw "Tests failed (they need ffmpeg and ffprobe on PATH)" }
-}
+Step "6/7  Zip"
+$v = & $py -c "from tekshift import APP_NAME, APP_VERSION; print(f'{APP_NAME}-{APP_VERSION}-win64')"
+if (Test-Path "dist\$v.zip") { Remove-Item "dist\$v.zip" }
+Compress-Archive -Path "$app\*" -DestinationPath "dist\$v.zip"
 
-$env:TT_FFMPEG_INSIDE = ""
-if ($FfmpegMode -eq "inside") { $env:TT_FFMPEG_INSIDE = (Resolve-Path -LiteralPath $FfmpegExe).Path }
-Push-Location $Work
-& $Py -m PyInstaller --noconfirm --clean --distpath $Dist --workpath (Join-Path $BuildRoot "work") tektribe_audio_converter.spec
-$code = $LASTEXITCODE
-Pop-Location
-$env:TT_FFMPEG_INSIDE = ""
-if ($code -ne 0) { throw "PyInstaller failed" }
-
-if ($FfmpegMode -eq "beside") { Copy-Item -Force -LiteralPath $FfmpegExe (Join-Path $Dist "ffmpeg.exe") }
-
-$Exe = Join-Path $Dist "TekTribeAudioConverter.exe"
-$Diag = Join-Path $Dist "diagnose.json"
-Start-Process -FilePath $Exe -ArgumentList @("--diagnose", "`"$Diag`"") -Wait   # windowed exe: wait for it
-$hash = (Get-FileHash -Algorithm SHA256 $Exe).Hash
-$size = "{0:N1} MB" -f ((Get-Item $Exe).Length / 1MB)
-Write-Host ""
-Write-Host "Built: $Exe ($size)" -ForegroundColor Cyan
-Write-Host "SHA-256: $hash"
-if (Test-Path $Diag) { Get-Content $Diag }
+Step "7/7  SHA-256"
+(Get-FileHash "dist\$v.zip" -Algorithm SHA256).Hash + "  $v.zip" | Out-File "dist\$v.zip.sha256" -Encoding ascii
+Get-Content "dist\$v.zip.sha256"
+Write-Host "`nDone: dist\$v.zip  (unzip anywhere and run TekShift.exe)" -ForegroundColor Green

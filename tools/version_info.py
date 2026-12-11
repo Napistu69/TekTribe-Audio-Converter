@@ -1,22 +1,22 @@
-"""Render the Windows version resource from the one APP_VERSION in tektribe_converter/__init__.py.
+"""Render the Windows version resource for TekShift.exe from the one APP_VERSION in tekshift/__init__.py.
 
-Used by tektribe_audio_converter.spec at build time (no hand-edited version_info.txt to forget).
-Reads the file with a regex instead of importing the package, so it works before dependencies are installed.
-"""
+Used by tekshift.spec at build time. Reads the file with a regex instead of importing the package, so it works
+before the dependencies are installed."""
 import os
 import re
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+EXE_NAME = "TekShift.exe"
 
 
 def read_constants() -> dict:
-    with open(os.path.join(ROOT, "tektribe_converter", "__init__.py"), encoding="utf-8") as fh:
+    with open(os.path.join(ROOT, "tekshift", "__init__.py"), encoding="utf-8") as fh:
         text = fh.read()
     out = {}
     for key in ("APP_NAME", "APP_VERSION"):
         m = re.search(rf'^{key}\s*=\s*"([^"]+)"', text, re.M)
         if not m:
-            raise SystemExit(f"{key} not found in tektribe_converter/__init__.py")
+            raise SystemExit(f"{key} not found in tekshift/__init__.py")
         out[key] = m.group(1)
     return out
 
@@ -27,18 +27,18 @@ def render() -> str:
     nums = [int(n) for n in re.findall(r"\d+", ver)[:4]]
     nums += [0] * (4 - len(nums))
     tup = ", ".join(str(n) for n in nums)
-    return f"""# Generated at build time from tektribe_converter/__init__.py. Do not edit.
+    return f"""# Generated at build time from tekshift/__init__.py. Do not edit.
 VSVersionInfo(
   ffi=FixedFileInfo(filevers=({tup}), prodvers=({tup}), mask=0x3f, flags=0x0, OS=0x40004,
                     fileType=0x1, subtype=0x0, date=(0, 0)),
   kids=[
     StringFileInfo([StringTable('040904B0', [
       StringStruct('CompanyName', 'TekTribe'),
-      StringStruct('FileDescription', '{name} (local, offline conversion)'),
+      StringStruct('FileDescription', '{name} - audio and video converter (offline)'),
       StringStruct('FileVersion', '{ver}'),
-      StringStruct('InternalName', 'TekTribeAudioConverter'),
+      StringStruct('InternalName', '{name}'),
       StringStruct('LegalCopyright', 'MIT License, TekTribe / Napi\\u0161tu'),
-      StringStruct('OriginalFilename', 'TekTribeAudioConverter.exe'),
+      StringStruct('OriginalFilename', '{EXE_NAME}'),
       StringStruct('ProductName', '{name}'),
       StringStruct('ProductVersion', '{ver}')])]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])

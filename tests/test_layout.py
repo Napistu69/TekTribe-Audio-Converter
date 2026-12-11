@@ -4,7 +4,6 @@
 Offscreen. Window sizes are logical pixels: 2560 is a 4K screen at 150%; 2100 stands in for Windows fonts that run
 wider than the box's. The status line, the overall progress bar and every queue row are checked to be as tall as
 their text needs (TekLedger's lesson: a strip sized for 10 pt text cut off 28 pt text on the CI runner)."""
-import os
 import shutil
 
 import pytest
@@ -15,7 +14,7 @@ from PySide6.QtGui import QFontMetrics  # noqa: E402
 from PySide6.QtWidgets import (QComboBox, QLabel, QLayout, QProgressBar, QPushButton, QStyle,  # noqa: E402
                                QStyleOptionComboBox, QWidget)
 
-from tekshift import engine, media  # noqa: E402
+from tekshift import engine  # noqa: E402
 
 from conftest import pump  # noqa: E402
 

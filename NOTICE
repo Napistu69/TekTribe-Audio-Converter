@@ -1,0 +1,31 @@
+TekShift 2.0.0
+Copyright (c) TekTribe / Napištu. MIT License (see LICENSE).
+Formerly "TekTribe Audio Converter & Tagger". Source: https://github.com/Napistu69/TekTribe-Audio-Converter
+
+TekShift is MIT-licensed and contains no GPL code. It ships or uses these open-source parts:
+
+1. FFmpeg (LGPL-2.1-or-later build)
+   Does every conversion. Runs as a separate program (ffmpeg.exe / ffprobe.exe and their DLLs in
+   _internal\ffmpeg\), never linked into TekShift. The bundled build is BtbN's "win64-lgpl-shared" build
+   (n9.1-12-g79619c55e3, release autobuild-2026-12-07-13-42), configured without --enable-gpl or
+   --enable-nonfree. Its licence text is in _internal\ffmpeg\LICENSE.txt and where it came from (with the
+   SHA-256 and links to the exact source) is in _internal\ffmpeg\SOURCE.txt.
+   You may replace those files with your own FFmpeg build. FFmpeg source: https://ffmpeg.org/download.html
+   A GPL ffmpeg is never shipped. If you add one yourself (Settings > FFmpeg), it stays on your PC.
+
+2. Qt for Python (PySide6-Essentials) and Qt 6, LGPL-3.0
+   The windows and controls. Used as unmodified shared libraries (the .pyd/.dll files in _internal\), which
+   you may replace with your own build of the same version. Source: https://code.qt.io/ and
+   https://download.qt.io/official_releases/QtForPython/   Licence: https://www.gnu.org/licenses/lgpl-3.0.html
+
+3. Pillow, MIT-CMU (HPND) licence
+   Reads and shrinks cover pictures. https://github.com/python-pillow/Pillow
+
+4. Python, Python Software Foundation License
+   The language TekShift runs on, bundled by PyInstaller. https://www.python.org/
+
+5. PyInstaller bootloader, GPL-2.0 with the PyInstaller bootloader exception
+   The exception allows bundling programs under any licence; it adds no conditions to TekShift.
+
+No mutagen, no telemetry, no account. The only network request TekShift can make is the update check, and
+only when you ask for it.

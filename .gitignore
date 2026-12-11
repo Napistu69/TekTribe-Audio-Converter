@@ -33,3 +33,5 @@ ffmpeg/
 Thumbs.db
 .vscode/
 .idea/
+vendor/
+.venv-build/

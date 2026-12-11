@@ -6,7 +6,7 @@ from .pages import bar_button
 from .parts import breakable, flow_box
 from .theme.layout import px
 from .parts import fit_combo
-from .theme.settings_kit import APPEARANCE, Section, SettingRow, combo, section
+from .theme.settings_kit import APPEARANCE, Section, SettingRow, section
 from .theme.widgets import ToggleSwitch, label
 
 SUBFOLDER_LABELS = {"auto": "When more than one format", "always": "Always", "never": "Never"}

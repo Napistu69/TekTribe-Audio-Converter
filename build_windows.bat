@@ -1,6 +1,4 @@
 @echo off
-rem Double-click wrapper for build_windows.ps1. Extra arguments are passed through, e.g.
-rem   build_windows.bat -FfmpegExe "C:\Tools\ffmpeg\bin\ffmpeg.exe" -FfmpegMode beside
+rem TekShift Windows build. Same as build_windows.ps1 (see the notes at its top).
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0build_windows.ps1" %*
-echo.
-pause
+exit /b %ERRORLEVEL%
