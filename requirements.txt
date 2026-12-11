@@ -1,3 +1,5 @@
-# Runtime (tkinter ships with the python.org Windows installer)
-mutagen==1.48.1
+# Runtime. Qt for Python (LGPL-3.0, used as an unmodified, dynamically linked library) draws the windows.
+PySide6-Essentials==6.12.1
+# Shrinks cover pictures. MIT-CMU licence.
 Pillow==13.0.0
+# No mutagen (GPL-2.0-or-later): tags, cover art and lyrics are written by ffmpeg, which runs as a separate program.
