@@ -285,3 +285,23 @@ def test_diagnose_runs_without_a_window(ffmpeg, tmp_path, monkeypatch):
     assert main(["TekShift", "--diagnose", str(out)]) == 0
     report = json.loads(out.read_text(encoding="utf-8"))
     assert report["version"] == APP_VERSION
+
+
+def test_every_icon_draws_a_real_shape(app):
+    """Regression: the gear (sidebar Settings) drew only its centre dot."""
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QColor, QImage, QPainter
+    from tekshift.gui.theme.icons import ICONS, draw_icon
+    small = []
+    for name in ICONS:
+        img = QImage(48, 48, QImage.Format_ARGB32)
+        img.fill(Qt.transparent)
+        p = QPainter(img)
+        p.setRenderHint(QPainter.Antialiasing)
+        draw_icon(p, name, QRectF(0, 0, 48, 48), QColor("#ffffff"))
+        p.end()
+        xs = [x for x in range(48) for y in range(48) if img.pixelColor(x, y).alpha() > 60]
+        ys = [y for x in range(48) for y in range(48) if img.pixelColor(x, y).alpha() > 60]
+        if not xs or max(max(xs) - min(xs), max(ys) - min(ys)) < 20:
+            small.append(name)
+    assert small == []

@@ -1,106 +1,131 @@
-﻿# TekTribe Audio Converter & Tagger
+# TekShift 2.0.0
 
-A local Windows app that turns WAV / FLAC / AIFF masters into light, fully tagged files for the web and for archives: **M4A, MP3, Opus and FLAC**, with cover art and lyrics embedded.
+**TekShift** is a free Windows app that converts audio and video on your own PC. It turns songs into MP3, M4A, Opus, OGG, FLAC, ALAC or WAV, and videos into MP4, WebM or MKV. It can shrink a video to fit Discord's 20 MB limit, pull the sound out of a video, or change a video's container without losing quality. The **Album tags** panel adds artist, album, year, track numbers, lyrics and cover art.
 
-## Download
+It used to be called **TekTribe Audio Converter & Tagger** (versions 1.x, which only did audio). The GitHub project keeps its old name, [Napistu69/TekTribe-Audio-Converter](https://github.com/Napistu69/TekTribe-Audio-Converter), so old links still work.
 
-**[Download TekTribeAudioConverter.exe](https://github.com/Napistu69/TekTribe-Audio-Converter/releases/latest/download/TekTribeAudioConverter.exe)** — latest Windows build (v1.1.2).
+Everything happens on your computer. There is no account, no cloud, no tracking and no ads. Your original files are only read, never changed, and no existing file is ever written over.
 
-Also on the **[Releases](https://github.com/Napistu69/TekTribe-Audio-Converter/releases)** page, with a `TekTribeAudioConverter.exe.sha256` file. Verify the download:
+![TekShift converting three songs to MP3 and FLAC with album tags](docs/shots/audio.png)
 
-```
-certutil -hashfile TekTribeAudioConverter.exe SHA256
-```
+## Install
 
-ffmpeg is not bundled: place `ffmpeg.exe` beside the app, pick it with **Change ffmpeg…**, or have it on `PATH`. Releases are built on a clean Windows runner for every `v*` tag. The build is unsigned, so Windows SmartScreen may show "unknown publisher".
+1. Download `TekShift-2.0.0-win64.zip` from the [Releases](https://github.com/Napistu69/TekTribe-Audio-Converter/releases) page.
+2. Unzip it anywhere, for example a new folder `TekShift-2.0.0`, and double-click `TekShift.exe`. There is nothing to install.
+3. ffmpeg, the free program that does the converting, is included in the `_internal\ffmpeg` folder. It is an LGPL build with no GPL parts.
 
-**Local conversion. Zero telemetry. Zero DRM. Zero watermarks.** Your audio, tags and cover art never leave the machine. The one thing the app can send over the network is a plain "latest release" lookup on GitHub, and only when you click **Check for updates** (or turn the startup check on). Nothing is uploaded. `tektribe_converter/updates.py` is the only module that touches the network, and a test enforces that.
+The app is not signed, so Windows may show "unknown publisher" the first time. Click **More info**, then **Run anyway**.
 
-![TekTribe Audio Converter & Tagger](docs/ui_preview.png)
+## Use it
 
-## Settings, 4K and readability
-Open **⚙ Settings** in the header (or press `Ctrl+,`). Changes show up live in the preview; **Apply** and **OK** re-skin the whole window at once, with nothing lost and no restart.
+**Convert audio**
 
-![Settings window](docs/ui_settings.png)
+1. Drop files or folders on the window, or use **Add files…** / **Add folder…**.
+2. Stay in **Audio** mode (top right).
+3. Switch on one or more formats and pick a quality for each. If you pick more than one, each format goes into its own folder.
+4. Choose where to save under **Save to**, then press **Convert**.
 
-- **UI scale.** The window follows your monitor's real DPI (per-monitor DPI aware on Windows), so it's no longer tiny on a 4K screen. **Auto** reads the display; if Windows is still at 100% on a 3840 px wide screen, Auto steps up to 150%. Pick **100–200%** to override it. Auto is also capped at 200%. Every size in the app (padding, rows, buttons, icons, covers, the window itself) goes through that one scale. Windows never grow past the visible work area (the screen minus the taskbar). The Settings footer (OK, Apply, Cancel, Reset) stays pinned at the bottom; the panels scroll, and the two columns collapse to one when the window is narrow. Enter saves, Esc cancels. The same clamp applies to the main window and the About box.
-- **Font and size.** Any installed font, 7–28 pt, with a live preview.
-- **Colours.** Presets: **Emerald forest** (default), **Forest**, **Void** (the original dark teal), **High contrast** and **Light**. You can also override **text**, **accent**, **background** and the **Convert button** colour with a colour picker or a `#RRGGBB` code. Panels, borders and hover colours follow your background. The window warns when a combination is hard to read. **Reset to defaults** undoes it all.
-- **Behaviour.** Default output folder, default formats (**Use current formats as default**), open the output folder when a conversion finishes, remember window size and position, and check for updates on startup (off by default).
-- **About** (header or `F1`): version, MIT licence, the ffmpeg version and path, where settings are stored, and links to the project on GitHub and to overseer.ae. The same links sit in the footer.
-- **Check for updates.** Asks the GitHub Releases API for the latest tag, compares it as a version number and offers to open the release page. With no published release it says so. The check runs in the background with a short timeout, so the window never freezes, and the app never downloads or installs anything by itself.
+Other audio options: sample rate, channels, bit depth for lossless files, loudness levelling (Streaming −14, Podcast −16, Broadcast −23), and tags: **Album** (use the Album tags panel), **Keep** (keep the original tags) or **None**.
 
-Settings are stored in the `settings` block of `config.json` beside the exe (or in `%APPDATA%\TekTribe\AudioConverter` when that folder isn't writable). Delete the file to start fresh.
+**Convert video**
 
-![The same window at 200% scale on a 4K display](docs/ui_preview_4k.png)
+1. Add videos. If you only add videos, TekShift switches to **Video** mode by itself.
+2. Pick a preset:
+   - General MP4 1080p or 720p
+   - Web / Share
+   - WebM (VP9)
+   - MKV AV1
+   - Discord 20 MB, or the old Discord 8 MB
+   - Rewrap to MP4 or MKV, which only changes the container, so it is instant and loses no quality
+   - Extract audio, which saves the sound unchanged
+3. Press **Convert**.
 
-## Masters stay untouched
-- Inputs are only read, never opened for writing. They're passed to ffmpeg as `-i` and nothing more.
-- Every file the app writes is checked against every input, including other spellings of the same path and hard links. A match stops the run.
-- Existing files are never overwritten. A clash gets a ` (2)` suffix.
-- Temp files go to the system temp folder, never next to your masters. The output folder can't be a source folder or sit inside one.
+The graphics card is used when it works, and the processor takes over if it fails. The Discord presets work out the bitrate from each video's length, lower the picture size if needed, and check that the result fits.
 
-## Formats
-Pick any mix, for one track or a whole batch, in a single pass.
+![TekShift Video mode, a clip sized for Discord 20 MB](docs/shots/video.png)
 
-| Family | Presets | Notes |
-|---|---|---|
-| M4A (AAC-LC) | 320 / 256 / 192 kbps | `+faststart`, so playback starts instantly in browsers, PWAs and iOS Safari |
-| MP3 (LAME) | 320 CBR / V0 VBR / 192 CBR | Tagged as ID3v2.3, which every Windows player reads |
-| Opus (libopus VBR) | 128 / 160 / 192 kbps | `.opus` or `.ogg` container |
-| FLAC | Lossless, level 8 | Decodes bit-identical to the master |
+**Album tags**
 
-When you pick more than one family, files are sorted into `M4A/ MP3/ Opus/ FLAC/` subfolders. A single family goes straight into the output folder, unless you turn subfolders on.
+Fill in Artist, Album, Album artist, Year, Genre and Comment, and choose a PNG or JPEG cover. Each track gets a number, a title (taken from the file name) and optional lyrics. **Number 1…N** numbers them in order, the arrows move tracks, and **Use file names** resets the titles.
 
-## Tags and cover art
-- **Album fields:** Artist, Album, Album artist, Year, Genre, Comment, and a PNG/JPEG cover. You can keep the original cover or downscale it to 1400 / 1000 / 600 px.
-- **Track fields:** Title (filled in from the filename), Track # (numbered 1..N automatically and editable, reorder with ▲▼), and Lyrics.
-- **How each format stores them:**
-  - **MP3:** ID3v2.3 frames `TIT2 TPE1 TALB TPE2 TYER TCON TRCK COMM USLT APIC` (front cover)
-  - **M4A:** MP4 atoms `©nam ©ART ©alb aART ©day ©gen ©cmt trkn ©lyr covr`
-  - **FLAC:** Vorbis comments plus a native PICTURE block
-  - **Opus / Ogg:** Vorbis comments plus a `METADATA_BLOCK_PICTURE` (RFC 7845)
+Covers and lyrics go into MP3, M4A, ALAC, FLAC, Opus and OGG. WAV only keeps basic text tags.
 
-## ffmpeg
-ffmpeg is **not bundled**. Releases contain only the app, so no GPL binaries ride inside it. Bring any Windows `ffmpeg.exe` and use whichever of these suits you:
+![The Album tags panel with cover art and track lyrics](docs/shots/album.png)
 
-1. **Beside the exe.** Put `ffmpeg.exe` in the same folder as `TekTribeAudioConverter.exe`. A subfolder `ffmpeg\` or `ffmpeg\bin\` also works.
-2. **Change ffmpeg…** Click the button in the header (it reads **Locate ffmpeg.exe** while ffmpeg is missing) and pick the file. The path is saved in `config.json` next to the app.
-3. **PATH.** If `ffmpeg` already runs from a terminal, the app finds it.
+**Queue and history**
 
-The header pill reads `ffmpeg ready · <source>` once ffmpeg is found. To check without opening the GUI, run `TekTribeAudioConverter.exe --diagnose report.json`.
+Each output shows its progress, the time left and the encoder used. **Cancel** stops the run and leaves nothing half-written behind. **Retry failed** tries the failed or cancelled ones again, and **Clear finished** tidies the list. **History** lists what was made since TekShift started. Nothing is kept after you close it.
+
+**Narrow windows**
+
+The layout rearranges itself in a narrow window, so nothing is cut off.
+
+![TekShift in a narrow window](docs/shots/narrow.png)
+
+## Settings
+
+Settings are kept in `%APPDATA%\TekTribe\TekShift\`.
+
+- **Conversion & output:** default output folder, how files are named, subfolders per format, and whether to open the output folder when done.
+- **FFmpeg:** which ffmpeg is used, picking your own, a self-check, and graphics card or processor encoding.
+- **Appearance:** theme (TekTribe Ember by default), font, text size 7–28 pt, screen scale 100–200%, and your own colours.
+- **Updates:** the check when TekShift starts is **off** by default.
+
+If you used version 1.x, TekShift reads your old settings once. The old settings file is never changed.
+
+![Settings, FFmpeg section](docs/shots/settings.png)
+
+**About** shows the version, the MIT licence, which ffmpeg is used, and buttons for [GitHub](https://github.com/Napistu69/TekTribe-Audio-Converter) and [overseer.ae](https://overseer.ae).
+
+![About TekShift](docs/shots/about.png)
+
+## Your files are safe
+
+- Original files are only read.
+- Existing files are never overwritten. A name that is already taken gets ` (2)`.
+- The output folder can't be the folder your files came from, or a folder inside it.
+- ffmpeg is only allowed to open files on your PC, never the internet.
+
+## Privacy
+
+TekShift only goes online when you press **Check updates** (or switch on the start-up check). That sends one question to GitHub asking for the latest version, and nothing about you or your files. There is no telemetry.
+
+## Licence
+
+TekShift is open source under the MIT licence. The zip contains `LICENSE` (MIT) and `NOTICE` (the open-source parts it uses) beside `TekShift.exe`.
+
+TekShift contains **no GPL code**: no **mutagen**, and the bundled ffmpeg is an LGPL build. It uses Qt for Python (PySide6, LGPL v3), Pillow (MIT-CMU) and Python (PSF).
 
 ## Build it yourself (Windows)
-1. Install Python 3.12+ from python.org, with tcl/tk ticked.
-2. Run `build_windows.bat`. It builds in `%USERPROFILE%\TekTribeTools\build` and leaves this folder untouched.
-3. The output is `build\dist\TekTribeAudioConverter.exe`.
 
-Manual alternative:
+You need Python 3.12 and an internet connection.
+
 ```
-py -3 -m venv venv
-venv\Scripts\pip install -r requirements.txt -r requirements-build.txt
-venv\Scripts\pyinstaller --noconfirm --clean tektribe_audio_converter.spec
+build_windows.bat
 ```
+
+The script installs the pinned packages, downloads the pinned LGPL ffmpeg (checked against its SHA-256), runs the tests, builds `dist\TekShift\TekShift.exe`, and makes `dist\TekShift-2.0.0-win64.zip` with its checksum. It refuses to run inside `C:\TekTribe` or a Proton Drive folder.
 
 ## Run from source and test
+
 ```
-pip install -r requirements.txt
+pip install -r requirements-build.txt
 python app.py
-python -m unittest discover -s tests -v   # end-to-end tests need ffmpeg + ffprobe on PATH; GUI tests need a display
-```
-The version lives in one place, `APP_VERSION` in `tektribe_converter/__init__.py`. The app, the About box, the update check and the exe's Windows version resource (generated by `tools/version_info.py` during the build) all read it. To release, bump it, push a matching `vX.Y.Z` tag, and the workflow checks the tag against it.
-
-## Layout
-```
-app.py                         entry point (--diagnose)
-tektribe_converter/            engine.py (safety + encode), tagger.py, presets.py, ffmpeg_locator.py,
-                               gui.py, dialogs.py (Settings, About), widgets.py, theme.py, scaling.py,
-                               settings.py, updates.py, config.py
-tests/test_converter.py        end-to-end: encode, ffprobe, mutagen, safety guards
-tests/test_settings.py         settings, themes and contrast, scaling, update check, version single source
-tests/test_gui.py              Settings dialog, live rebuild, About, update prompts (needs a display)
-tools/                         capture_preview.py (docs screenshots), make_icon.py, version_info.py
-tektribe_audio_converter.spec  PyInstaller one-file, windowed, no UPX
+python -m pytest -q
 ```
 
-MIT licensed. Built for the TekTribe.
+To check without opening the window, run `TekShift.exe --diagnose report.json`.
+
+The version is kept in one place: `APP_VERSION` in `tekshift/__init__.py`.
+
+## Project layout
+
+```
+app.py                      start-up (--diagnose)
+tekshift/                   engine.py, tagger.py, presets.py, ffmpeg.py, media.py, settings.py, config.py,
+                            updates.py, diagnose.py
+tekshift/gui/               window.py, pages.py, settings_pages.py, parts.py, theme/ (Ember glass look)
+tests/                      engine, tagger, settings, GUI, layout and project tests
+tools/                      fetch_ffmpeg.py, make_icon.py, make_shots.py, version_info.py
+tekshift.spec               the PyInstaller build
+```

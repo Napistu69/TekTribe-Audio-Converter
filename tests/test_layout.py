@@ -292,3 +292,24 @@ def test_dropdowns_use_short_words_only_when_they_must(make_window):
     assert big.currentText() in ("Rewrap to MP4", "Rewrap MP4") and cut_short(big) == []
     if big.currentText() != big.full_text():
         assert big.toolTip() == big.full_text()                 # the full words are one hover away
+
+
+def test_settings_nav_words_are_painted_whole(make_window):
+    """Regression: the nav painted its words in a box narrower than the room it reported, so
+    'Conversion & output' showed as 'Conversion & outpu' while the size check passed."""
+    from PySide6.QtGui import QImage, QPainter
+    win = make_window(width=1440, height=940)
+    win.open_settings("output")
+    pump(0.15)
+    for key, b in win.settings_panel.nav_buttons.items():
+        if b.icon_only_mode:
+            continue
+        assert b.text_room() >= b.label_width(), key
+        img = QImage(b.size(), QImage.Format_ARGB32)
+        img.fill(0)
+        b.render(img)
+        x0 = b.width() - (b.text_room() - b.label_width()) - 14      # just past where the last letter ends
+        right_ink = [x for x in range(max(0, x0), b.width()) for y in range(b.height())
+                     if img.pixelColor(x, y).alpha() > 200 and img.pixelColor(x, y).lightness() > 150]
+        assert not right_ink or max(right_ink) < b.width() - 2, key
+    win.settings_panel.close_panel()

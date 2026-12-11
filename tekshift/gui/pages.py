@@ -137,13 +137,14 @@ class FileRow(GlassPanel):
         col.addWidget(name)
         bits = [b for b in (fmt_duration(item.duration) if item.duration else "", item.summary(),
                             fmt_size(item.size) if item.size else "") if b]
-        meta, mf = flow_box(px(8))                   # the kind chip sits on the detail line, so it never adds width
-        mf.addWidget(label(kind, chip="dim" if item.kind == "audio" else "accent"))
+        meta = QHBoxLayout()                         # the kind chip sits on the detail line, so it never adds width
+        meta.setSpacing(px(8))
+        meta.addWidget(label(kind, chip="dim" if item.kind == "audio" else "accent"), 0, Qt.AlignTop)
         sub = label(item.error or " · ".join(bits), "caption", wrap=True)
         if item.error:
             sub.setProperty("role", "accent")
-        mf.addWidget(sub)
-        col.addWidget(meta)
+        meta.addWidget(sub, 1)
+        col.addLayout(meta)
         h.addLayout(col, 1)
         rm = icon_only("close", "Remove from the list")
         rm.setAccessibleName(f"Remove {item.filename}")

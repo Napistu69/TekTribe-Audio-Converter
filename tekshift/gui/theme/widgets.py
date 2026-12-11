@@ -703,7 +703,11 @@ class NavButton(KbdFocus, QAbstractButton):
     def text_room(self) -> int:
         """Width the label area gets in the button's current size."""
         isz = round(mgr().base_px * 1.3)
-        return self.width() - 2 - (12 + isz + 11) - (8 if self.icon_only_mode else 12)
+        room = self.width() - 2 - (12 + isz + 11) - (8 if self.icon_only_mode else 12)
+        if self.badge:
+            fm = QFontMetrics(mgr().ui_font(0.78, 700))
+            room -= max(fm.horizontalAdvance(self.badge) + 12, fm.height() + 4)
+        return room
 
     def label_width(self) -> int:
         return QFontMetrics(mgr().ui_font(1.0, 600)).horizontalAdvance(self.text())
@@ -741,7 +745,9 @@ class NavButton(KbdFocus, QAbstractButton):
         p.setFont(mgr().ui_font(1.0, 600 if sel else 500))
         p.setPen(QColor(t.text) if sel else (QColor(t.text) if self.underMouse() else css_color(t.text_dim, 1.15)))
         if not self.icon_only_mode:
-            p.drawText(QRectF(r.left() + 12 + isz + 11, r.top(), r.width() - 60, r.height()), Qt.AlignVCenter | Qt.AlignLeft, self.text())
+            # the same room text_room() reports (the layout tests check that room), so what they pass is what shows
+            p.drawText(QRectF(r.left() + 12 + isz + 11, r.top(), self.text_room() + 2, r.height()),
+                       Qt.AlignVCenter | Qt.AlignLeft, self.text())
         if self.badge:
             f = mgr().ui_font(0.78, 700)
             p.setFont(f)

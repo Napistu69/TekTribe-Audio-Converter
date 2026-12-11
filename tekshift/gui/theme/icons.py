@@ -27,13 +27,18 @@ def _rrect(p, x, y, w, h, r):
 def _gear(p):
     path = QPainterPath()
     n = 8
+    first = True        # QPainterPath.isEmpty() stays True after a lone moveTo, so it can't be the test
     for i in range(n * 2):
         a = math.pi * 2 * i / (n * 2) - math.pi / 2
         r = 9.4 if i % 2 == 0 else 7.2
         a1, a2 = a - 0.16, a + 0.16
         for aa in (a1, a2):
             pt = QPointF(12 + r * math.cos(aa), 12 + r * math.sin(aa))
-            path.moveTo(pt) if path.isEmpty() else path.lineTo(pt)
+            if first:
+                path.moveTo(pt)
+                first = False
+            else:
+                path.lineTo(pt)
     path.closeSubpath()
     p.drawPath(path)
     p.drawEllipse(QPointF(12, 12), 3.1, 3.1)
