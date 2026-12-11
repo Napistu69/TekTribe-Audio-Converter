@@ -301,14 +301,19 @@ def parse_loudnorm(stderr: str) -> dict:
     raise ff.FFmpegError("Could not read the loudness measurement.")
 
 
+# loudnorm hands a clip shorter than its 3 s window over as one giant frame, which FLAC and others refuse
+# ("invalid block size"); re-chunking into normal-sized frames fixes short sounds.
+RECHUNK = "asetnsamples=n=4096:p=0"
+
+
 def loudnorm_filter(target: tuple, measured: dict) -> str:
     i, tp, lra = target
     m = {k: measured[k] for k in ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")}
     if any(str(v) in ("-inf", "inf", "nan") for v in m.values()):
-        return f"loudnorm=I={i}:TP={tp}:LRA={lra}"         # silent input: single pass is fine
+        return f"loudnorm=I={i}:TP={tp}:LRA={lra},{RECHUNK}"     # silent input: single pass is fine
     return (f"loudnorm=I={i}:TP={tp}:LRA={lra}:measured_I={m['input_i']}:measured_TP={m['input_tp']}:"
             f"measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}:offset={m['target_offset']}:"
-            "linear=true")
+            f"linear=true,{RECHUNK}")
 
 
 def build_audio_cmd(ffmpeg: str, job: Job, opt: AudioOptions, out_path: str, work_dir: str, total: int,
@@ -445,6 +450,8 @@ def video_codec_args(enc: str, quality: str, short_side: int, kbps: int = 0) -> 
     }[enc]
 
 
+SHRINK_TRIES = 3            # re-encodes allowed when a target-size file comes out too big
+SHRINK_STEPS = (720, 480, 360)
 TARGET_MARGIN = 0.95          # aim 5% under the limit (container overhead, encoder overshoot)
 MIN_VIDEO_KBPS = 150
 
@@ -674,14 +681,28 @@ class Runner:
 
     def _shrink_if_over(self, job: Job, opt: VideoOptions, tmp_out: str, vp: VideoPreset, enc: str, kbps: int,
                         cap) -> None:
-        """Encoders overshoot a little; if the file is over the limit, encode once more at a lower bitrate."""
+        """Encoders overshoot; some (OpenH264 on very busy footage) can't go below a quality floor at all. If the
+        file is over the limit, encode again at a lower bitrate, and if it was far over, at a lower resolution too."""
         limit = vp.target_mb * 1024 * 1024
-        size = os.path.getsize(tmp_out)
-        if size <= limit:
-            return
-        new_kbps = max(40, int(kbps * (limit / size) * 0.92))
-        job.note = (job.note + " " if job.note else "") + "First try came out too big; encoded again a little smaller."
-        os.remove(tmp_out)
-        self._encode_video(job, opt, tmp_out, enc, new_kbps, cap)
+        w, h = job.item.display_size
+        short = cap or vp.max_short_side or (min(w, h) if w and h else 0)
+        if w and h:
+            short = min(short, min(w, h))
+        for _ in range(SHRINK_TRIES):
+            size = os.path.getsize(tmp_out)
+            if size <= limit:
+                return
+            lower = [s for s in SHRINK_STEPS if s < short]
+            if size > limit * 1.25 and lower:          # far over: the encoder hit its floor; fewer pixels, same bitrate
+                short = cap = lower[0]
+                kbps = max(40, int(kbps * 0.92))
+                note = f"Busy footage: lowered to {cap}p so it fits in {vp.target_mb:g} MB."
+            else:
+                kbps = max(40, int(kbps * (limit / size) * 0.92))
+                note = "First try came out too big; encoded again a little smaller."
+            if note not in job.note:
+                job.note = (job.note + " " if job.note else "") + note
+            os.remove(tmp_out)
+            self._encode_video(job, opt, tmp_out, enc, kbps, cap)
         if os.path.getsize(tmp_out) > limit:
             raise ff.FFmpegError(f"Could not get this video under {vp.target_mb:g} MB. Trim it or pick a bigger size.")

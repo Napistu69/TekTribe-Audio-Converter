@@ -233,7 +233,7 @@ def run_ffmpeg(cmd: list[str], duration: float = 0.0, on_progress: Callable[[Pro
             key, _, val = line.strip().partition("=")
             if key == "out_time_us":
                 try:
-                    secs = max(0.0, int(val) / 1e6)
+                    secs = max(secs, int(val) / 1e6)     # the muxer's clock can step back a little
                 except ValueError:
                     continue
             elif key == "speed":
